@@ -1,0 +1,6 @@
+pnpm-lock.yaml
+design/
+Sample-input-output/
+**/dist/
+**/migrations/**/*.sql
+KICKOFF.md

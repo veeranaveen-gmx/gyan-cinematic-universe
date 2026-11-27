@@ -1,0 +1,48 @@
+import type { ModelGateway } from '@gcu/core';
+import type { Db } from '@gcu/db';
+import type { FastifyInstance } from 'fastify';
+import { INTERACTIVE_DEADLINE_MS, runWithSignal } from './call-scope.js';
+import type { EventHub } from './events/bus.js';
+import type { ExportService } from './export/service.js';
+import type { PrismaGatewayStore } from './gateway/store.js';
+import { installIdempotency } from './idempotency.js';
+import type { JobQueue } from './jobs/queue.js';
+import { projectRoutes } from './projects/routes.js';
+import type { PlanService } from './projects/plan-service.js';
+import type { ProjectService } from './projects/service.js';
+import { settingsRoutes } from './settings/routes.js';
+import type { ObjectStorage } from './storage/s3.js';
+import { uploadRoutes } from './uploads/routes.js';
+
+export interface ApiDeps {
+  db: Db;
+  appSecret: Buffer;
+  gateway: ModelGateway;
+  store: PrismaGatewayStore;
+  projects: ProjectService;
+  plans: PlanService;
+  exports: ExportService;
+  queue: JobQueue;
+  hub: EventHub | null;
+  storage: ObjectStorage | null;
+  resolveHost?: (host: string) => Promise<string[]>;
+}
+
+/** Every /v1 route. Idempotency hooks sit on this scope, so they apply to all of them. */
+export function apiRoutes(deps: ApiDeps) {
+  return async function register(app: FastifyInstance): Promise<void> {
+    installIdempotency(app, deps.db);
+    app.addHook('onRequest', (request, reply, done) => {
+      const closed = new AbortController();
+      request.raw.once('close', () => {
+        if (!reply.raw.writableEnded) closed.abort(new Error('the client closed the connection'));
+      });
+      const deadline =
+        (request.routeOptions.config as { deadlineMs?: number } | undefined)?.deadlineMs ?? INTERACTIVE_DEADLINE_MS;
+      runWithSignal(AbortSignal.any([closed.signal, AbortSignal.timeout(deadline)]), done);
+    });
+    await app.register(settingsRoutes(deps));
+    await app.register(projectRoutes(deps.projects, deps.plans, deps.exports, deps.queue, deps.hub));
+    await app.register(uploadRoutes(deps.db, deps.storage, deps.gateway));
+  };
+}

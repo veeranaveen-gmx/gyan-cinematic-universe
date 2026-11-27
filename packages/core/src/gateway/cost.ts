@@ -1,0 +1,33 @@
+import type { ModelPricing, Usage } from './types.js';
+
+export interface Cost {
+  usd: number;
+  /** False when something the call used has no known price, so `usd` is a lower bound. */
+  priced: boolean;
+}
+
+const PER_MTOK = 1_000_000;
+
+/** USD for one call. Cached input is billed at the cached price when there is one, otherwise at the normal input price. */
+export function computeCost(usage: Usage, pricing: ModelPricing): Cost {
+  let usd = 0;
+  let priced = true;
+  const charge = (quantity: number, unitPrice: number | null, per = 1): void => {
+    if (quantity <= 0) return;
+    if (unitPrice === null) {
+      priced = false;
+      return;
+    }
+    usd += (quantity * unitPrice) / per;
+  };
+
+  const cached = Math.min(usage.cachedInputTokens, usage.inputTokens);
+  charge(usage.inputTokens - cached, pricing.inPerMTok, PER_MTOK);
+  charge(cached, pricing.cachedInPerMTok ?? pricing.inPerMTok, PER_MTOK);
+  charge(usage.outputTokens, pricing.outPerMTok, PER_MTOK);
+  charge(usage.gpuSeconds, pricing.gpuSecond);
+  // Duration-billed transcription has no price column yet; it is metered and marked unpriced.
+  if (usage.audioSeconds > 0 && usage.inputTokens === 0) priced = false;
+
+  return { usd: Math.round(usd * 1e8) / 1e8, priced };
+}

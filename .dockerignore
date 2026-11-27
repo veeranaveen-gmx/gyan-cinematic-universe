@@ -1,0 +1,12 @@
+# Never send secrets or local build state into the image build.
+.env
+.env.*
+!.env.example
+.git
+**/node_modules
+**/dist
+**/coverage
+.pgdata
+design
+Sample-input-output
+*.log

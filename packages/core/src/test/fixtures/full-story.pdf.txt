@@ -1,0 +1,44 @@
+S A M P L E I N P U T · T H E F U L L S T O R Y
+The Boy Who Cried Wolf
+A bored shepherd boy fools his village twice by crying “wolf!”, and on the night a real
+wolf comes, nobody believes him.
+A retelling of Aesop's public-domain fable, written for this hackathon.
+Scene 1. The first cry
+Above the stone village of Larkhill, on a hill so green it almost glowed, ten-year-old Theo watched his family's
+sheep. He watched them on Monday. He watched them on Tuesday. By Wednesday morning he had counted
+every cloud, every sheep and every stone in the old wall.
+“Nothing ever happens up here,” he sighed, flicking a pebble into the grass.
+Then a grin crept across his freckled face. He climbed onto the wall, cupped his hands around his mouth and
+shouted down the hill as loud as he could: “Wolf! Wolf! Help!”
+In the village square, Ben the blacksmith dropped his hammer. “Hold on, boy, we're coming!” he roared, and
+half the village ran up the hill behind him, Mara the elder holding up her skirts at the back.
+They arrived red-faced and panting. The sheep chewed quietly. Theo was rolling in the grass, laughing.
+“Got you! There's no wolf!”
+Mara caught her breath and looked at him over her small round spectacles. “Lies cost us all, Theo,” she said.
+“Don't do it again.”
+Scene 2. The second trick
+The next afternoon was just as long. Theo looked down at the village, the tiny people going about their work,
+and the grin came back.
+“Wolf! The wolf is here!”
+This time fewer people ran. Ben came, grumbling, still in his leather apron. “Again? It had better be real this
+time.”
+It wasn't. Theo laughed until his sides hurt. Ben threw up his hands. “That's the last time, Theo,” he said, and
+walked back down the hill without another word.
+Scene 3. The real wolf
+On the third day the sun went down slowly, gold and orange and then purple. Theo sat on the wall, chin in
+his hand. “Nothing ever happens up here,” he muttered again.
+A twig snapped.
+Out of the dark edge of the forest slipped a lean grey wolf with amber eyes. It moved low, quiet, towards the
+flock.
+Theo's heart hammered. He jumped up, cupped his hands and screamed towards the village with everything
+he had. “Wolf! Please, this time it's real!”
+Down in the square, Mara and Ben glanced up at the hill. Ben shook his head. “Not again. Back to work.”
+Mara folded her arms and turned away.
+The sheep scattered across the slope. Theo ran after them, waving his crook, shouting until his voice cracked.
+“Help! Somebody, help!” Nobody came.
+When night fell, the flock was scattered and Theo sat alone under the old oak, hugging his knees and crying.
+A warm light bobbed up the hill. It was Mara, with her lantern. She knelt beside him and put a hand on his
+shoulder.
+“Nobody believes a liar,” she said softly, “even when he tells the truth.”
+Theo nodded, and together they went to find the sheep.
+Gyan Builds AI Matrix · Script to Screen hackathon Track 01 input

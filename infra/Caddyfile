@@ -1,0 +1,17 @@
+# HTTPS for the app. Certificates are issued automatically for GCU_DOMAIN (a local CA for localhost).
+{$GCU_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy web:8080 {
+		# Send server-sent events to the browser immediately.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}

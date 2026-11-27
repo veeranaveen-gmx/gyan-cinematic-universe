@@ -1,0 +1,51 @@
+import type { Db } from '@gcu/db';
+import type { PgBoss } from 'pg-boss';
+import { registerMaintenance } from './jobs/maintenance.js';
+import { QUEUES, type ProjectJob } from './jobs/queue.js';
+import type { Logger } from './logger.js';
+import type { ExportService } from './export/service.js';
+import type { PlanService } from './projects/plan-service.js';
+import type { ProjectService } from './projects/service.js';
+
+export interface Worker {
+  stop(): Promise<void>;
+}
+
+/** Model jobs in flight per worker process; the providers' own limits are enforced by the gateway. */
+const JOB_CONCURRENCY = 8;
+
+/**
+ * Background jobs run on the Postgres queue (pg-boss) in the same database: drafting, extraction and, in later
+ * phases, shot writing and PDF rendering. Any number of worker processes can run; each job runs once.
+ */
+export async function startWorker(
+  boss: PgBoss,
+  db: Db,
+  logger: Logger,
+  projects: ProjectService,
+  plans: PlanService,
+  exports: ExportService,
+): Promise<Worker> {
+  await registerMaintenance(boss, db, logger);
+  const handlers: Record<string, (job: ProjectJob) => Promise<void>> = {
+    [QUEUES.ingest]: (job) => projects.ingest(job),
+    [QUEUES.extract]: (job) => projects.extract(job),
+    [QUEUES.intent]: (job) => projects.prepareIntent(job),
+    [QUEUES.plan]: (job) => plans.plan(job),
+    [QUEUES.writeScene]: (job) => plans.writeScene(job),
+    [QUEUES.finalizePlan]: (job) => plans.finalize(job),
+    [QUEUES.render]: (job) => exports.render(job),
+  };
+  for (const [name, handler] of Object.entries(handlers)) {
+    await boss.work<ProjectJob>(name, { localConcurrency: JOB_CONCURRENCY }, async ([job]) => {
+      if (!job) return;
+      await projects.runJob(name, job.data, job.retryCount, () => handler(job.data), job.signal);
+    });
+  }
+  logger.info({ queues: Object.keys(handlers) }, 'workers started');
+  return {
+    async stop() {
+      for (const name of Object.keys(handlers)) await boss.offWork(name).catch(() => undefined);
+    },
+  };
+}

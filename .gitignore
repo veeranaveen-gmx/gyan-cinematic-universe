@@ -1,0 +1,28 @@
+# Secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Logs and OS files
+*.log
+.DS_Store
+
+# Local tool state
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Local test database data
+.pgdata/
+
+# static folders for fixed content
+Sample-input-output
+design

@@ -1,0 +1,564 @@
+// Data model: KICKOFF.md section 7. Every tenant-owned row carries tenant_id; repositories always filter by it.
+// Hand-written SQL in migrations (keep when authoring new migrations with `prisma migrate diff`):
+//   - usage_events is partitioned by month (ensure_usage_events_partitions keeps partitions ahead of time);
+//   - partial unique indexes make global (tenant_id IS NULL) models and agent profiles unique.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  owner
+  admin
+  editor
+  viewer
+}
+
+enum EntryPath {
+  idea
+  story
+}
+
+enum DetailLevel {
+  core
+  extended
+}
+
+enum ProjectStage {
+  INTAKE
+  STORY_CHAT
+  STORY_REVIEW
+  EXTRACTING
+  INTENT_CHAT
+  INTENT_REVIEW
+  PLANNING
+  WRITING_SHOTS
+  VALIDATING
+  PLAN_REVIEW
+  LOCKED
+  RENDERING
+  COMPLETED
+  NEEDS_PERSON
+}
+
+enum InputKind {
+  idea
+  text
+  pdf
+  audio
+}
+
+enum StorySource {
+  draft
+  turn
+  edit
+}
+
+enum EditStatus {
+  proposed
+  accepted
+  discarded
+}
+
+enum Flow {
+  story
+  intent
+}
+
+enum TurnKind {
+  question
+  answer
+  edit
+  skip
+  system
+}
+
+enum SlotStatus {
+  open
+  answered
+  covered_by_edit
+  skipped
+}
+
+enum PlanStatus {
+  draft
+  approved
+  locked
+}
+
+enum SceneStatus {
+  pending
+  writing
+  valid
+  invalid
+  needs_person
+}
+
+enum Provider {
+  openai
+  anthropic
+  gemini
+  ollama
+}
+
+enum ConnectionStatus {
+  connected
+  paused
+  error
+}
+
+enum AgentRole {
+  story_partner
+  story_editor
+  interviewer
+  planner
+  extractor
+  transcriber
+}
+
+enum SpendScope {
+  month
+  project
+}
+
+model Tenant {
+  id                  String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String
+  plan                String               @default("standard")
+  quotaMonthlyTokens  BigInt?              @map("quota_monthly_tokens")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  users               User[]
+  projects            Project[]
+  inputs              Input[]
+  uploads             Upload[]
+  storyVersions       StoryVersion[]
+  storyEdits          StoryEdit[]
+  turns               ConversationTurn[]
+  slotStates          SlotState[]
+  dialogueLines       DialogueLine[]
+  plans               Plan[]
+  scenes              Scene[]
+  documents           Document[]
+  providerConnections ProviderConnection[]
+  models              Model[]
+  agentProfiles       AgentProfile[]
+  settings            WorkspaceSettings?
+  spendCounters       SpendCounter[]
+  usageEvents         UsageEvent[]
+  auditLogs           AuditLog[]
+  idempotencyKeys     IdempotencyKey[]
+
+  @@map("tenants")
+}
+
+model User {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  email       String
+  role        UserRole
+  displayName String    @map("display_name")
+  jobTitle    String    @default("") @map("job_title")
+  avatarColor String    @default("#355ea6") @map("avatar_color")
+  timeZone    String    @default("UTC") @map("time_zone")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projects    Project[]
+
+  @@unique([tenantId, email])
+  @@map("users")
+}
+
+model Project {
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  ownerId          String             @map("owner_id") @db.Uuid
+  title            String
+  entryPath        EntryPath          @map("entry_path")
+  detailLevel      DetailLevel        @default(core) @map("detail_level")
+  stage            ProjectStage       @default(INTAKE)
+  configSnapshot   Json               @default("{}") @map("config_snapshot")
+  tokenBudget      Int?               @map("token_budget")
+  logline          String?
+  /// What the worker is doing now (ingesting, drafting, extracting, applying_feedback), or NULL when idle.
+  activity         String?
+  /// The last failure a person must act on: { code, message, at }.
+  problem          Json?
+  /// Set when an accepted story edit invalidates an existing shot plan.
+  planNeedsRebuild Boolean            @default(false) @map("plan_needs_rebuild")
+  /// The approved film brief (intentApproved checkpoint): intent paragraphs, facts, answers, decisions, notes.
+  intentBrief      Json?              @map("intent_brief")
+  intentApprovedAt DateTime?          @map("intent_approved_at") @db.Timestamptz(3)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?          @map("deleted_at") @db.Timestamptz(3)
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner            User               @relation(fields: [ownerId], references: [id])
+  inputs           Input[]
+  uploads          Upload[]
+  storyVersions    StoryVersion[]
+  storyEdits       StoryEdit[]
+  turns            ConversationTurn[]
+  slotStates       SlotState[]
+  dialogueLines    DialogueLine[]
+  plans            Plan[]
+  scenes           Scene[]
+  documents        Document[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, updatedAt])
+  @@map("projects")
+}
+
+model Input {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  projectId        String    @map("project_id") @db.Uuid
+  kind             InputKind
+  storageKey       String?   @map("storage_key")
+  fileName         String?   @map("file_name")
+  sizeBytes        Int?      @map("size_bytes")
+  sha256           String?
+  extractedText    String?   @map("extracted_text")
+  isIntentEvidence Boolean   @default(false) @map("is_intent_evidence")
+  uploadId         String?   @map("upload_id") @db.Uuid
+  ord              Int       @default(0)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@map("inputs")
+}
+
+model StoryVersion {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String      @map("tenant_id") @db.Uuid
+  projectId     String      @map("project_id") @db.Uuid
+  version       Int
+  parentVersion Int?        @map("parent_version")
+  content       Json
+  summary       String      @default("")
+  source        StorySource
+  sourceTurnId  String?     @map("source_turn_id") @db.Uuid
+  /// Registries and scene beats extracted from this version (KICKOFF.md section 4, Extraction).
+  extraction    Json?
+  approvedAt    DateTime?   @map("approved_at") @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant        Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@map("story_versions")
+}
+
+model StoryEdit {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String     @map("tenant_id") @db.Uuid
+  projectId     String     @map("project_id") @db.Uuid
+  baseVersion   Int        @map("base_version")
+  resultVersion Int?       @map("result_version")
+  paraId        String     @map("para_id")
+  selection     Json?
+  instruction   String
+  attempt       Int        @default(0)
+  proposedText  String     @map("proposed_text")
+  /// Warnings shown with the proposal and the open slots its instruction settles: { warnings[], answers[] }.
+  meta          Json       @default("{}")
+  status        EditStatus @default(proposed)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@map("story_edits")
+}
+
+model ConversationTurn {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  projectId    String    @map("project_id") @db.Uuid
+  flow         Flow
+  seq          Int
+  kind         TurnKind
+  slotKey      String?   @map("slot_key")
+  payload      Json
+  targets      Json      @default("{}")
+  causedBy     String?   @map("caused_by") @db.Uuid
+  supersededAt DateTime? @map("superseded_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, flow, seq])
+  @@map("conversation_turns")
+}
+
+model SlotState {
+  tenantId      String     @map("tenant_id") @db.Uuid
+  projectId     String     @map("project_id") @db.Uuid
+  flow          Flow
+  slotKey       String     @map("slot_key")
+  value         String?
+  status        SlotStatus
+  dependsOn     Json       @default("{}") @map("depends_on")
+  /// Short label used in the UI and prompts, e.g. "the ending".
+  topic         String     @default("")
+  /// What the slot is about, for the model choosing the next question.
+  hint          String     @default("")
+  ord           Int        @default(0)
+  updatedTurnId String?    @map("updated_turn_id") @db.Uuid
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, flow, slotKey])
+  @@map("slot_states")
+}
+
+model DialogueLine {
+  id           String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String  @map("tenant_id") @db.Uuid
+  projectId    String  @map("project_id") @db.Uuid
+  storyVersion Int     @map("story_version")
+  lineId       String  @map("line_id")
+  speakerId    String  @map("speaker_id")
+  paraId       String? @map("para_id")
+  text         String
+  ord          Int
+  tenant       Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, storyVersion, lineId])
+  @@map("dialogue_lines")
+}
+
+model Plan {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String     @map("tenant_id") @db.Uuid
+  projectId     String     @map("project_id") @db.Uuid
+  version       Int
+  storyVersion  Int        @map("story_version")
+  header        Json
+  sceneVersions Json       @map("scene_versions")
+  status        PlanStatus @default(draft)
+  approvedAt    DateTime?  @map("approved_at") @db.Timestamptz(3)
+  lockedAt      DateTime?  @map("locked_at") @db.Timestamptz(3)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@map("plans")
+}
+
+model Scene {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  projectId  String      @map("project_id") @db.Uuid
+  sceneNo    Int         @map("scene_no")
+  version    Int
+  content    Json
+  validation Json        @default("{}")
+  attempts   Int         @default(0)
+  status     SceneStatus @default(pending)
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, sceneNo, version])
+  @@map("scenes")
+}
+
+model Document {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  planVersion Int      @map("plan_version")
+  storageKey  String   @map("storage_key")
+  pageCount   Int      @map("page_count")
+  inputHash   String   @map("input_hash")
+  sha256      String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, inputHash])
+  @@map("documents")
+}
+
+model ProviderConnection {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String           @map("tenant_id") @db.Uuid
+  provider        Provider
+  baseUrl         String?          @map("base_url")
+  /// AES-256-GCM with APP_SECRET (see @gcu/shared/server encryptSecret). Never returned to the browser.
+  apiKeyEncrypted String?          @map("api_key_encrypted")
+  keyLast4        String?          @map("key_last4")
+  status          ConnectionStatus
+  lastTestedAt    DateTime?        @map("last_tested_at") @db.Timestamptz(3)
+  lastError       String?          @map("last_error")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider])
+  @@map("provider_connections")
+}
+
+/// tenant_id NULL = a global (seeded) model. Uniqueness is enforced by partial indexes in the migration.
+model Model {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId             String?        @map("tenant_id") @db.Uuid
+  provider             Provider
+  modelId              String         @map("model_id")
+  capabilities         Json
+  contextTokens        Int?           @map("context_tokens")
+  maxOutputTokens      Int?           @map("max_output_tokens")
+  priceInPerMtok       Decimal?       @map("price_in_per_mtok") @db.Decimal(12, 6)
+  /// Cached-input price; NULL bills cached input at the normal input price.
+  priceCachedInPerMtok Decimal?       @map("price_cached_in_per_mtok") @db.Decimal(12, 6)
+  priceOutPerMtok      Decimal?       @map("price_out_per_mtok") @db.Decimal(12, 6)
+  gpuSecondPrice       Decimal?       @map("gpu_second_price") @db.Decimal(12, 6)
+  enabled              Boolean        @default(true)
+  discoveredAt         DateTime       @default(now()) @map("discovered_at") @db.Timestamptz(3)
+  tenant               Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  primaryForRoles      AgentProfile[] @relation("primaryModel")
+  backupForRoles       AgentProfile[] @relation("backupModel")
+
+  @@map("models")
+}
+
+/// tenant_id NULL = the global profile for a role; a tenant row overrides it.
+model AgentProfile {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String?   @map("tenant_id") @db.Uuid
+  role           AgentRole
+  primaryModelId String    @map("primary_model_id") @db.Uuid
+  backupModelId  String?   @map("backup_model_id") @db.Uuid
+  params         Json      @default("{}")
+  promptVersion  String    @map("prompt_version")
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant         Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  primaryModel   Model     @relation("primaryModel", fields: [primaryModelId], references: [id])
+  backupModel    Model?    @relation("backupModel", fields: [backupModelId], references: [id])
+
+  @@map("agent_profiles")
+}
+
+model WorkspaceSettings {
+  tenantId  String   @id @map("tenant_id") @db.Uuid
+  defaults  Json
+  budget    Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_settings")
+}
+
+/// Budget guard counters, checked and incremented atomically in one UPDATE.
+model SpendCounter {
+  tenantId  String     @map("tenant_id") @db.Uuid
+  scope     SpendScope
+  scopeKey  String     @map("scope_key")
+  spentUsd  Decimal    @default(0) @map("spent_usd") @db.Decimal(14, 6)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, scope, scopeKey])
+  @@map("spend_counters")
+}
+
+/// Partitioned by month on created_at (see the init migration).
+model UsageEvent {
+  id                String     @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String     @map("tenant_id") @db.Uuid
+  projectId         String?    @map("project_id") @db.Uuid
+  shotId            String?    @map("shot_id")
+  step              String
+  role              AgentRole?
+  provider          Provider
+  modelId           String     @map("model_id")
+  inputTokens       Int        @map("input_tokens")
+  cachedInputTokens Int        @default(0) @map("cached_input_tokens")
+  outputTokens      Int        @map("output_tokens")
+  images            Int        @default(0)
+  gpuSeconds        Decimal    @default(0) @map("gpu_seconds") @db.Decimal(12, 3)
+  costUsd           Decimal    @map("cost_usd") @db.Decimal(14, 6)
+  latencyMs         Int        @map("latency_ms")
+  note              String     @default("")
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant            Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([id, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([projectId, createdAt])
+  @@map("usage_events")
+}
+
+model AuditLog {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  action    String
+  target    String
+  diff      Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("audit_log")
+}
+
+/// Stored responses for the Idempotency-Key header on writes.
+model IdempotencyKey {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  key         String
+  requestHash String   @map("request_hash")
+  statusCode  Int?     @map("status_code")
+  response    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+enum UploadStatus {
+  pending
+  ready
+  failed
+}
+
+/// A PDF or voice note uploaded before its project exists. Processed once (text extraction or transcription),
+/// then referenced by the project's inputs.
+model Upload {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  projectId     String?      @map("project_id") @db.Uuid
+  kind          InputKind
+  fileName      String       @map("file_name")
+  sizeBytes     Int          @map("size_bytes")
+  contentType   String       @map("content_type")
+  storageKey    String       @map("storage_key")
+  status        UploadStatus @default(pending)
+  extractedText String?      @map("extracted_text")
+  meta          Json         @default("{}")
+  error         String?
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@map("uploads")
+}
