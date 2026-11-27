@@ -494,6 +494,8 @@ export class ModelGateway {
         reasoningTokens: raw.usage.reasoningTokens,
         costUsd,
         outcome: error?.kind ?? 'ok',
+        // Field paths and rule messages only, never the model's text.
+        ...(error?.kind === 'invalid_output' ? { detail: error.message.slice(0, 600) } : {}),
       },
       'model call',
     );

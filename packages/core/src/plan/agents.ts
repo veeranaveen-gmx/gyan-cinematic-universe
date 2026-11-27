@@ -6,6 +6,7 @@ import {
   NonEmpty,
   PlanScene,
   Slug,
+  BANNED_VAGUE_TERMS,
   findVagueTerms,
   type Character,
   type DialogueLine,
@@ -35,11 +36,19 @@ export interface BreakdownContext {
   shotMinSec: number;
   shotMaxSec: number;
   language: string;
+  /** About how many shots the film should have, from the story's length (the sample: 542 words, 17 shots). */
+  targetShots: number;
 }
 
+/** Word limits per field, so the plan reads like a shot list, not prose (checked in code, repaired once). */
+export const FIELD_WORDS = { camera: 10, emotion: 6, sound: 12, delivery: 8, whatWeSee: 45 } as const;
+
 const RULES = `You are the planner in Shot Planner. You turn an approved story into a shot-by-shot plan that image, video and sound teams will follow exactly.
-- Every value is concrete and visual: name who, where, what moves, the light, the lens feel. Never write vague words such as "some", "various", "several", "many", "things", "etc".
+- Every value is concrete and visual: name who, where, what moves, the light, the lens feel. Never use these vague words, even when an answer you were given uses them: ${BANNED_VAGUE_TERMS.map((t) => `"${t}"`).join(', ')}. Give a number or a concrete detail instead ("three steps", not "a few steps").
 - Use only the characters and locations in the registries, by their IDs (or "villagers" / "crowd" / "extras" for groups).
+- In prose fields write character names as names ("Theo"), never their IDs ("theo").
+- Write like a shot list, short and exact. camera at most ${FIELD_WORDS.camera} words, emotion at most ${FIELD_WORDS.emotion}, sound at most ${FIELD_WORDS.sound}, delivery at most ${FIELD_WORDS.delivery}, whatWeSee at most ${FIELD_WORDS.whatWeSee}.
+  Style (from a different story): camera "Slow push-in, low angle" · emotion "Dread, then resolve" · sound "Wind, gulls, a door banging" · delivery "whispered, shaking" · whatWeSee "Ada climbs the spiral stairs, lamp in hand; rain streaks the tower window."
 - Dialogue is referenced by line ID only; never retype it.
 - Respect the creator's intent and decisions exactly.`;
 
@@ -65,36 +74,106 @@ export function breakdownPrefix(ctx: BreakdownContext): string {
 
 // ---------- Scene plan ----------
 
+// Length caps on model-written text are generous: OpenAI's strict mode cannot enforce string lengths, so a tight cap
+// here would only turn a good, slightly long answer into a paid retry. Prompts ask for brevity instead.
+/** Above this many story scenes the planner may merge them; below it, one plan scene per story scene. */
+export const MAX_PLAN_SCENES = 40;
+
+const FinalCharacter = z.object({
+  characterId: Slug,
+  name: NonEmpty.max(120),
+  role: NonEmpty.max(300),
+  look: NonEmpty.max(800),
+  personalityAndVoice: NonEmpty.max(600),
+});
+const FinalLocation = z.object({ locationId: Slug, name: NonEmpty.max(120), description: NonEmpty.max(800) });
+
 const ScenePlanOutput = z.object({
+  characters: z.array(FinalCharacter).min(1).max(40),
+  locations: z.array(FinalLocation).min(1).max(40),
   scenes: z
     .array(
       z.object({
-        title: NonEmpty.max(80),
-        summary: NonEmpty.max(600),
+        title: NonEmpty.max(160),
+        summary: NonEmpty.max(2000),
         locationIds: z.array(Slug).min(1).max(6),
         characterIds: z.array(Slug).max(20),
-        timeOfDay: NonEmpty.max(60),
+        timeOfDay: NonEmpty.max(120),
         lineIds: z.array(LineId),
         shotCount: z.number().int().min(1).max(30),
-        opening: NonEmpty.max(300),
-        closing: NonEmpty.max(300),
+        opening: NonEmpty.max(1500),
+        closing: NonEmpty.max(1500),
       }),
     )
     .min(1)
-    .max(12),
+    .max(MAX_PLAN_SCENES),
 });
 export type ScenePlanItem = z.infer<typeof ScenePlanOutput>['scenes'][number];
 
 const PLAN_SYSTEM = `${RULES}
 
 Plan the scenes of the film before any shot is written.
-- Follow the story's own scene breaks unless a scene clearly changes place or time inside it.
+- When the story has several scenes, plan exactly one scene per story scene, in the same order, with the story's scene titles.
+- Plan about the target number of shots for the whole film (given below), spread by how much happens in each scene.
+- characters and locations: the final sheets for the plan, with exactly the same IDs as the registries. Make every look concrete enough to draw (age, build, hair, clothing, signature item) and every place concrete enough to film. Fold in the creator's decisions; where the story is silent, choose details that fit the story and intent. Never write that something is unspecified.
 - lineIds: the dialogue lines spoken in that scene. Every ledger line belongs to exactly one scene, in ledger order.
 - shotCount: how many shots the scene needs at the given shot length, so the pacing serves the intent (about one shot per beat; a spoken line usually gets its own shot).
 - opening and closing: the continuity anchors at the start and end of the scene: time of day and light, where each character is, what they hold or wear, the state of key props.`;
 
+const UNSPECIFIED = /\b(?:(?:not|isn['’]t|aren['’]t)\s+specified|unspecified)\b/i;
+
+export interface ScenePlanResult {
+  scenes: ScenePlanItem[];
+  characters: Character[];
+  locations: Location[];
+}
+
+/** The final character and location sheets must keep the registry IDs and say something concrete. */
+export function checkSheets(out: Pick<ScenePlanResult, 'characters' | 'locations'>, ctx: BreakdownContext): string[] {
+  const problems: string[] = [];
+  // Same set, no duplicates: [theo, theo] must not pass for [theo, wolf].
+  const same = (a: string[], b: string[]) =>
+    new Set(a).size === a.length && a.length === b.length && b.every((x) => a.includes(x));
+  if (
+    !same(
+      out.characters.map((c) => c.characterId),
+      ctx.characters.map((c) => c.characterId),
+    )
+  ) {
+    problems.push(`characters must have exactly these IDs: ${ctx.characters.map((c) => c.characterId).join(', ')}`);
+  }
+  if (
+    !same(
+      out.locations.map((l) => l.locationId),
+      ctx.locations.map((l) => l.locationId),
+    )
+  ) {
+    problems.push(`locations must have exactly these IDs: ${ctx.locations.map((l) => l.locationId).join(', ')}`);
+  }
+  for (const c of out.characters)
+    if (UNSPECIFIED.test(c.look))
+      problems.push(`${c.characterId}: describe the look concretely instead of saying it is unspecified`);
+  for (const l of out.locations)
+    if (UNSPECIFIED.test(l.description))
+      problems.push(`${l.locationId}: describe the place concretely instead of saying it is unspecified`);
+  return problems;
+}
+
+export function shotBudget(target: number): { min: number; max: number } {
+  return { min: Math.max(1, Math.floor(target * 0.8)), max: Math.ceil(target * 1.25) };
+}
+
 export function checkScenePlan(plan: ScenePlanItem[], ctx: BreakdownContext): string[] {
   const problems: string[] = [];
+  const storyScenes = ctx.story.scenes.length;
+  if (storyScenes >= 2 && storyScenes <= MAX_PLAN_SCENES && plan.length !== storyScenes) {
+    problems.push(`plan exactly one scene per story scene: ${storyScenes} scenes, not ${plan.length}`);
+  }
+  const total = plan.reduce((n, s) => n + s.shotCount, 0);
+  const budget = shotBudget(ctx.targetShots);
+  if (total < budget.min || total > budget.max) {
+    problems.push(`plan ${budget.min}–${budget.max} shots in total (about ${ctx.targetShots}), not ${total}`);
+  }
   const chars = new Set(ctx.characters.map((c) => c.characterId));
   const locs = new Set(ctx.locations.map((l) => l.locationId));
   const assigned = plan.flatMap((s) => s.lineIds);
@@ -120,8 +199,8 @@ export async function planScenes(
   gateway: ModelGateway,
   ctx: CallContext,
   input: BreakdownContext,
-): Promise<ScenePlanItem[]> {
-  const base = `${breakdownPrefix(input)}\n\nStory:\n${storyForPrompt(input.story)}`;
+): Promise<ScenePlanResult> {
+  const base = `${breakdownPrefix(input)}\n\nTarget: about ${input.targetShots} shots in total (${shotBudget(input.targetShots).min}–${shotBudget(input.targetShots).max}).\n\nStory:\n${storyForPrompt(input.story)}`;
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const content = problems.length
@@ -134,8 +213,17 @@ export async function planScenes(
       ScenePlanOutput,
       'scene_plan',
     );
-    problems = checkScenePlan(res.value.scenes, input);
-    if (!problems.length) return res.value.scenes;
+    const sceneProblems = checkScenePlan(res.value.scenes, input);
+    const sheetProblems = checkSheets(res.value, input);
+    problems = [...sceneProblems, ...sheetProblems];
+    if (!problems.length) {
+      return { scenes: res.value.scenes, characters: res.value.characters, locations: res.value.locations };
+    }
+    // The sheets only refine the extracted registries: if they still fail on the last attempt, the plan keeps the
+    // extracted ones rather than failing the whole build.
+    if (attempt === 1 && !sceneProblems.length) {
+      return { scenes: res.value.scenes, characters: input.characters, locations: input.locations };
+    }
   }
   throw new GatewayError('invalid_output', `the scene plan failed its checks: ${problems.slice(0, 3).join('; ')}`);
 }
@@ -145,15 +233,15 @@ export async function planScenes(
 const ShotDraft = z.object({
   durationSec: z.number().int().min(1).max(30),
   framing: Framing,
-  camera: NonEmpty.max(160),
+  camera: NonEmpty.max(400),
   characterIds: z.array(Slug).max(12),
   locationId: Slug,
-  whatWeSee: NonEmpty.max(700),
+  whatWeSee: NonEmpty.max(2000),
   dialogue: z
-    .array(z.object({ lineIds: z.array(LineId).min(1).max(4), speakerId: Slug, delivery: NonEmpty.max(200) }))
-    .max(4),
-  emotion: NonEmpty.max(160),
-  sound: NonEmpty.max(240),
+    .array(z.object({ lineIds: z.array(LineId).min(1).max(8), speakerId: Slug, delivery: NonEmpty.max(400) }))
+    .max(8),
+  emotion: NonEmpty.max(400),
+  sound: NonEmpty.max(600),
 });
 const SceneDraft = z.object({ shots: z.array(ShotDraft).min(1).max(40) });
 type SceneDraft = z.infer<typeof SceneDraft>;
@@ -161,7 +249,8 @@ type SceneDraft = z.infer<typeof SceneDraft>;
 const SCENE_SYSTEM = `${RULES}
 
 Write every shot of one scene.
-- Use the planned shot count unless the beats clearly need one more or one fewer.
+- Use the planned shot count; one more or one fewer only if the beats clearly need it.
+- Keep most shots short: prefer the lower half of the allowed length, and give the full length only to shots that need to breathe.
 - Each shot: framing (from the list), camera (movement and angle, e.g. "Slow push-in, eye level"), characterIds in frame, locationId, whatWeSee (one to three concrete sentences: action, positions, light), dialogue, emotion, sound (diegetic sound and music).
 - dialogue: every line ID assigned to this scene appears in exactly one shot, in ledger order. When a dialogue tag splits one utterance, put both line IDs in the same entry. speakerId is the ledger's speaker. delivery says how it is said. A shot with no speech has an empty dialogue list.
 - Start from the scene's opening anchor and end on its closing anchor, so it cuts cleanly with the scenes around it.`;
@@ -175,7 +264,10 @@ export interface SceneTask {
 
 export interface WrittenScene {
   scene: PlanScene;
+  /** Quality-gate failures left after the repairs: the scene needs a person. */
   problems: string[];
+  /** Style notes left after the repairs (length, wording, shot count): recorded, never blocking. */
+  warnings: string[];
   attempts: number;
 }
 
@@ -255,6 +347,54 @@ export function validateScene(scene: PlanScene, plan: ScenePlanItem, ctx: Breakd
   return problems;
 }
 
+function shotFields(shot: Shot): Array<[string, string]> {
+  return [
+    ['camera', shot.camera],
+    ['whatWeSee', shot.whatWeSee],
+    ['emotion', shot.emotion],
+    ['sound', shot.sound],
+    ...shot.dialogue.map((d): [string, string] => ['delivery', d.delivery]),
+  ];
+}
+
+/**
+ * Style notes on a model-written scene: field length, names written as IDs, drift from the planned shot count.
+ * They earn one repair and are then only recorded: style never blocks a plan, and never applies to the creator's
+ * own edits.
+ */
+export function sceneStyleNotes(
+  scene: PlanScene,
+  plan: ScenePlanItem,
+  ctx: BreakdownContext,
+  opts: { checkShotCount: boolean },
+): string[] {
+  const notes: string[] = [];
+  if (opts.checkShotCount && Math.abs(scene.shots.length - plan.shotCount) > 1) {
+    notes.push(`write ${plan.shotCount} shots (one more or fewer at most), not ${scene.shots.length}`);
+  }
+  const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
+  // Proper names whose ID is the same word in lower case ("theo" for Theo). It can also match an ordinary word
+  // ("dawn" for Dawn), which is why this is a style note and not a gate.
+  const ids = ctx.characters.filter(
+    (c) => /^[A-Z][\p{L}'’-]*$/u.test(c.name) && c.name.toLowerCase() === c.characterId,
+  );
+  for (const shot of scene.shots) {
+    for (const [field, text] of shotFields(shot)) {
+      const limit = FIELD_WORDS[field as keyof typeof FIELD_WORDS];
+      // A few words over is fine; only a field half again too long is sent back.
+      if (limit && words(text) > Math.ceil(limit * 1.5)) {
+        notes.push(`${shot.shotId}: ${field} has ${words(text)} words; keep it to ${limit}`);
+      }
+      for (const c of ids) {
+        if (new RegExp(`(^|[^\\w-])${c.characterId}(?![\\w-])`).test(text)) {
+          notes.push(`${shot.shotId}: ${field} uses the ID "${c.characterId}"; write the name "${c.name}"`);
+        }
+      }
+    }
+  }
+  return notes;
+}
+
 /**
  * Writes one scene, validates it and repairs it with the error list; after the second failed attempt the scene is
  * returned with its problems so a person can decide (KICKOFF.md section 4, Breakdown).
@@ -285,13 +425,15 @@ export async function writeScene(
     .join('\n');
 
   let problems: string[] = [];
+  let warnings: string[] = [];
   let last: PlanScene | null = null;
   let attempts = 0;
   for (; attempts < 2;) {
     attempts++;
+    const issues = [...problems, ...warnings];
     const repair =
-      last && problems.length
-        ? `\n\nYour previous version failed these checks; fix every one:\n${problems.join('\n')}`
+      last && issues.length
+        ? `\n\nYour previous version failed these checks; fix every one:\n${issues.join('\n')}`
         : '';
     const res = await gateway.generateJson(
       'planner',
@@ -302,9 +444,11 @@ export async function writeScene(
     );
     last = toPlanScene(task.sceneNo, task.plan, res.value);
     problems = validateScene(last, task.plan, input);
-    if (!problems.length) break;
+    // A rewrite from the creator's feedback may change the number of shots ("add close-ups for each cry").
+    warnings = sceneStyleNotes(last, task.plan, input, { checkShotCount: !feedback });
+    if (!problems.length && !warnings.length) break;
   }
-  return { scene: last!, problems, attempts };
+  return { scene: last!, problems, warnings, attempts };
 }
 
 // ---------- Continuity ----------
@@ -314,8 +458,8 @@ const ContinuityOutput = z.object({
     .array(
       z.object({
         shotIds: z.array(z.string()).min(1).max(6),
-        problem: NonEmpty.max(300),
-        suggestion: NonEmpty.max(300),
+        problem: NonEmpty.max(800),
+        suggestion: NonEmpty.max(800),
       }),
     )
     .max(10),
@@ -396,6 +540,7 @@ export function planGates(input: GateInput): GateResult[] {
   const badLength = shots.filter((s) => s.durationSec < input.shotMinSec || s.durationSec > input.shotMaxSec);
   const vague = allProblems.filter((p) => p.includes('vague words'));
   const schemaOk = input.scenes.every((s) => s.scene && PlanScene.safeParse(s.scene).success);
+  const flagged = input.scenes.flatMap((s, i) => (s.problems.length ? [`scene ${i + 1}: ${s.problems[0]}`] : []));
   const gate = (id: GateView['id'], label: string, passed: boolean, detail: string | null): GateResult => ({
     id,
     label,
@@ -403,7 +548,12 @@ export function planGates(input: GateInput): GateResult[] {
     detail: passed ? null : detail,
   });
   return [
-    gate('schema', 'Every shot passes schema validation', schemaOk, 'some scenes are missing or malformed'),
+    gate(
+      'schema',
+      'Every shot passes schema validation',
+      schemaOk && flagged.length === 0,
+      schemaOk ? flagged.slice(0, 3).join('; ') : 'some scenes are missing or malformed',
+    ),
     gate(
       'dialogue',
       'Every dialogue line appears in exactly one shot',

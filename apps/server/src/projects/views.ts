@@ -54,6 +54,8 @@ export interface QuestionPayload {
   topic: string | null;
   /** True when the template fallback was used because the model's turns failed their checks. */
   fallback?: boolean;
+  /** Follow-up decisions the agent added with this question. */
+  registers?: SlotDef[];
 }
 
 export interface AnswerPayload {
@@ -97,6 +99,8 @@ export function slotEvents(turns: readonly TurnRow[]): SlotEvent[] {
   const events: SlotEvent[] = [];
   for (const t of turns) {
     if (t.supersededAt) continue;
+    const registers = t.kind === 'question' ? (t.payload as unknown as QuestionPayload).registers : undefined;
+    if (registers?.length) events.push({ kind: 'register', turnId: t.id, slots: registers });
     if (t.kind === 'system') {
       const p = t.payload as unknown as SystemPayload;
       if (p.slots?.length) events.push({ kind: 'register', turnId: t.id, slots: p.slots });

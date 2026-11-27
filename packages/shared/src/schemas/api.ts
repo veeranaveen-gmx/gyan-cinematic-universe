@@ -507,13 +507,13 @@ export const ShotPatchRequest = z
       .object({
         durationSec: z.number().int().min(1).max(30),
         framing: Framing,
-        camera: NonEmpty.max(160),
+        camera: NonEmpty.max(400),
         characterIds: z.array(z.string().min(1)).max(12),
         locationId: NonEmpty,
-        whatWeSee: NonEmpty.max(700),
-        emotion: NonEmpty.max(160),
-        sound: NonEmpty.max(240),
-        deliveries: z.array(z.object({ index: z.number().int().min(0), delivery: NonEmpty.max(200) })).max(4),
+        whatWeSee: NonEmpty.max(2000),
+        emotion: NonEmpty.max(400),
+        sound: NonEmpty.max(600),
+        deliveries: z.array(z.object({ index: z.number().int().min(0), delivery: NonEmpty.max(400) })).max(8),
       })
       .partial()
       .strict()

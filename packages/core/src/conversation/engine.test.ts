@@ -31,6 +31,8 @@ function turn(over: Partial<ModelTurnOutput> = {}): ModelTurnOutput {
     proposal: null,
     flag: null,
     irrelevant: [],
+    newSlot: null,
+    closing: null,
     done: false,
     ...over,
   };
@@ -144,5 +146,19 @@ describe('editImpact', () => {
     expect(impact.intentToReask.map((s) => s.slotKey)).toEqual(['wolf_look']);
     expect(impact.reopenApproval).toBe(true);
     expect(impact.planRebuild).toBe(true);
+  });
+});
+
+describe('agent follow-ups', () => {
+  const slots = replaySlots([register]);
+  const follow = { slotKey: 'final', topic: 't', label: 'L', hint: 'h', sceneNos: [] };
+  it('refuses reserved keys and follow-ups when not allowed', () => {
+    expect(checkTurn(turn({ slotKey: 'final', newSlot: follow }), slots, 3, true)).toEqual([
+      '"final" is reserved; choose another key',
+    ]);
+    expect(checkTurn(turn({ slotKey: 'x', newSlot: { ...follow, slotKey: 'x' } }), slots, 3, false)[0]).toMatch(
+      /do not add a follow-up/,
+    );
+    expect(checkTurn(turn({ slotKey: 'x', newSlot: { ...follow, slotKey: 'x' } }), slots, 3, true)).toEqual([]);
   });
 });

@@ -44,6 +44,18 @@ export const ModelTurnOutput = z.object({
   flag: IssueFlag.nullable(),
   /** Open decisions that earlier answers made pointless (e.g. phone framing once a wide format is chosen). */
   irrelevant: z.array(Slug).max(10),
+  /** A follow-up decision the agent adds after a vague or opening answer; the turn then asks about it. */
+  newSlot: z
+    .object({
+      slotKey: Slug.max(40),
+      topic: NonEmpty.max(80),
+      label: NonEmpty.max(60),
+      hint: NonEmpty.max(300),
+      sceneNos: z.array(z.number().int().min(1)).max(8),
+    })
+    .nullable(),
+  /** The agent's own closing message, when it finishes (`done`). */
+  closing: z.string().max(600).nullable(),
   done: z.boolean(),
 });
 export type ModelTurnOutput = z.infer<typeof ModelTurnOutput>;

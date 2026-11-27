@@ -57,7 +57,47 @@ function reply(req: AdapterRequest): unknown {
     case 'chat_turn': {
       const open = /Open decisions:\n- ([a-z_0-9]+):/.exec(content)?.[1];
       const irrelevant = open !== 'phone_framing' && content.includes('- phone_framing:') ? ['phone_framing'] : [];
+      const last = /The creator's last answer \([^)]*\): (.*)/.exec(content)?.[1] ?? '';
+      if (last.includes('wrap up')) {
+        return {
+          slotKey: open ?? 'none',
+          question: 'Q?',
+          why: 'W.',
+          chips: [{ label: 'Keep', value: 'keep', suggested: true }],
+          proposal: null,
+          flag: null,
+          irrelevant: [],
+          newSlot: null,
+          closing: 'Lovely. The story reads well now; give it a last look and approve it.',
+          done: true,
+        };
+      }
+      if (last.includes('dig deeper') && content.includes('Follow-ups allowed: yes')) {
+        return {
+          slotKey: 'wolf_distance',
+          question: 'How close does the wolf get to Theo?',
+          why: 'It sets how frightening scene 3 is.',
+          chips: [
+            { label: 'It stays at the trees', value: 'The wolf stays at the tree line', suggested: true },
+            { label: 'It reaches the flock', value: 'The wolf reaches the flock', suggested: false },
+          ],
+          proposal: null,
+          flag: null,
+          irrelevant: [],
+          newSlot: {
+            slotKey: 'wolf_distance',
+            topic: 'how close the wolf gets',
+            label: 'Wolf distance',
+            hint: 'Sets the fear.',
+            sceneNos: [2],
+          },
+          closing: null,
+          done: false,
+        };
+      }
       return {
+        newSlot: null,
+        closing: null,
         irrelevant,
         slotKey: open ?? 'none',
         question: `About ${open}?`,
@@ -149,15 +189,27 @@ function reply(req: AdapterRequest): unknown {
       };
     case 'scene_plan': {
       const scenes = [...content.matchAll(/^Scene (\d+) · (.*)$/gm)];
+      const target = Number(/Target: about (\d+) shots/.exec(content)?.[1] ?? 6);
+      const per = Math.floor(target / scenes.length);
       return {
-        scenes: scenes.map((m) => ({
+        characters: [
+          {
+            characterId: 'boy',
+            name: 'The boy',
+            role: 'Shepherd',
+            look: 'Ten, freckles, mustard tunic',
+            personalityAndVoice: 'Cheeky',
+          },
+        ],
+        locations: [{ locationId: 'hill', name: 'The hill', description: 'Green slope, dry-stone wall' }],
+        scenes: scenes.map((m, i) => ({
           title: m[2],
           summary: `Scene ${m[1]} summary.`,
           locationIds: ['hill'],
           characterIds: ['boy'],
           timeOfDay: 'morning',
           lineIds: [],
-          shotCount: 2,
+          shotCount: i === scenes.length - 1 ? target - per * (scenes.length - 1) : per,
           opening: 'Morning light on the hill.',
           closing: 'The boy alone on the wall.',
         })),
@@ -175,7 +227,8 @@ function reply(req: AdapterRequest): unknown {
         emotion: 'Bored mischief',
         sound: 'Wind over grass, distant bleating',
       });
-      return { shots: [shot(1), shot(2)] };
+      const planned = Number(/Planned shots: (\d+)\./.exec(content)?.[1] ?? 2);
+      return { shots: Array.from({ length: planned }, (_, i) => shot(i + 1)) };
     }
     case 'continuity_check':
       return {
@@ -447,6 +500,49 @@ describe.skipIf(!url)('projects API (database)', () => {
     );
   });
 
+  it('lets the story narrator add a follow-up decision and write its own closing message', async () => {
+    const created = await post<ProjectView>('/v1/projects', {
+      entryPath: 'idea',
+      inputs: [{ kind: 'idea', text: 'A boy and a wolf.' }],
+    });
+    const id = created.body.id;
+    await service.ingest(queue.take('project.ingest.v2'));
+    let convo = await get<ConversationView>(`/v1/projects/${id}/conversations/story`);
+
+    // A vague answer: the agent adds a follow-up and asks it next, without any new kind of turn in the UI.
+    const vague = await post<AnswerResponse>(`/v1/projects/${id}/conversations/story/answers`, {
+      turnId: convo.openTurnId,
+      text: 'make the wolf scarier, dig deeper',
+    });
+    expect(vague.status).toBe(200);
+    convo = vague.body.conversation;
+    const followUp = convo.turns.find((t) => t.id === convo.openTurnId)!;
+    expect(followUp).toMatchObject({ kind: 'question', slotKey: 'wolf_distance', topic: 'how close the wolf gets' });
+    expect(convo.turns.filter((t) => t.kind === 'system')).toHaveLength(1);
+    const slot = await db.slotState.findUnique({
+      where: { projectId_flow_slotKey: { projectId: id, flow: 'story', slotKey: 'wolf_distance' } },
+    });
+    expect(slot).toMatchObject({ status: 'open', topic: 'how close the wolf gets' });
+
+    // It survives a reload (replayed from the turns) and disappears with "Change answer".
+    expect((await get<ConversationView>(`/v1/projects/${id}/conversations/story`)).openTurnId).toBe(followUp.id);
+    const answerTurn = convo.turns.find((t) => t.kind === 'answer')!;
+    const rewound = await post<{ conversation: ConversationView }>(`/v1/projects/${id}/conversations/story/rewind`, {
+      turnId: answerTurn.id,
+    });
+    expect(rewound.body.conversation.turns.some((t) => t.slotKey === 'wolf_distance')).toBe(false);
+
+    // The agent finishes in its own words; the closing turn still carries the approve action.
+    convo = rewound.body.conversation;
+    const done = await post<AnswerResponse>(`/v1/projects/${id}/conversations/story/answers`, {
+      turnId: convo.openTurnId,
+      text: 'that is all, wrap up',
+    });
+    const closing = done.body.conversation.turns.at(-1)!;
+    expect(closing.question).toBe('Lovely. The story reads well now; give it a last look and approve it.');
+    expect(closing.chips[0]).toMatchObject({ action: 'approve_story' });
+  });
+
   it('parses a finished story without a model, then extracts it', async () => {
     const created = await post<ProjectView>('/v1/projects', {
       entryPath: 'story',
@@ -575,13 +671,18 @@ describe.skipIf(!url)('projects API (database)', () => {
       version: 1,
       building: null,
       needsRebuild: false,
-      stats: { scenes: 3, shots: 6, runningTimeSec: 24 },
+      stats: { scenes: 3 },
     });
     expect(plan.scenes.every((s) => s.status === 'valid')).toBe(true);
     expect(plan.gates.filter((g) => !g.passed).map((g) => g.id)).toEqual(['approved']);
     expect(plan.continuity[0]?.shotIds).toEqual(['S01_SH02', 'S02_SH01']);
     const writeUsage = await db.usageEvent.findFirst({ where: { projectId: id, step: 'write_scene' } });
-    expect(writeUsage?.shotId).toMatch(/^S0\d_SH01-S0\d_SH02$/);
+    expect(writeUsage?.shotId).toMatch(/^S0\d_SH01-S0\d_SH\d{2}$/);
+    // The sample story is about 17 shots; the plan keeps to that budget and uses the planner's final sheets.
+    expect(plan.stats.shots).toBeGreaterThanOrEqual(13);
+    expect(plan.stats.shots).toBeLessThanOrEqual(22);
+    expect(plan.stats.runningTimeSec).toBe(plan.stats.shots * 4);
+    expect(plan.characters[0]?.look).toBe('Ten, freckles, mustard tunic');
 
     // Shot edits create a new version of one scene; a stale or locked edit is refused.
     const stalePatch = await app.inject({
@@ -590,44 +691,61 @@ describe.skipIf(!url)('projects API (database)', () => {
       payload: { planVersion: 9, changes: { camera: 'Slow push-in' } },
     });
     expect(stalePatch.statusCode).toBe(409);
+    // A long note in the creator's own words is fine: style limits apply only to what the model writes.
+    const wordy = await app.inject({
+      method: 'PATCH',
+      url: `/v1/projects/${id}/shots/S01_SH02`,
+      payload: {
+        planVersion: 1,
+        changes: {
+          camera: 'Handheld, drifting slowly from the wall to the flock and back again as the boy waits and waits',
+        },
+      },
+    });
+    expect(
+      wordy
+        .json<PlanView>()
+        .gates.filter((g) => !g.passed)
+        .map((g) => g.id),
+    ).toEqual(['approved']);
     const tooLong = await app.inject({
       method: 'PATCH',
       url: `/v1/projects/${id}/shots/S01_SH01`,
-      payload: { planVersion: 1, changes: { durationSec: 9 } },
+      payload: { planVersion: 2, changes: { durationSec: 9 } },
     });
     plan = tooLong.json<PlanView>();
-    expect(plan.version).toBe(2);
-    expect(plan.editedShotIds).toEqual(['S01_SH01']);
+    expect(plan.version).toBe(3);
+    expect(plan.editedShotIds).toEqual(['S01_SH02', 'S01_SH01']);
     expect(plan.gates.find((g) => g.id === 'duration')).toMatchObject({ passed: false, detail: 'check S01_SH01' });
-    const blocked = await post(`/v1/projects/${id}/plan/approve`, { decision: 'approve', version: 2 });
+    const blocked = await post(`/v1/projects/${id}/plan/approve`, { decision: 'approve', version: 3 });
     expect(blocked).toMatchObject({ status: 409, body: { code: 'gates_failing' } });
 
     // Reject with a comment: only the affected scene is rewritten.
     const rejected = await post<ProjectView>(`/v1/projects/${id}/plan/approve`, {
       decision: 'reject',
-      version: 2,
+      version: 3,
       comment: 'Scene 1 should open on the flock.',
     });
     expect(rejected.body.stage).toBe('WRITING_SHOTS');
     expect(queue.sent.filter((s) => s.name === 'project.write_scene.v2')).toHaveLength(1);
     await runBuild();
     plan = await get<PlanView>(`/v1/projects/${id}/plan`);
-    expect(plan.version).toBe(3);
-    expect(plan.scenes.map((s) => s.version)).toEqual([3, 1, 1]);
+    expect(plan.version).toBe(4);
+    expect(plan.scenes.map((s) => s.version)).toEqual([4, 1, 1]);
     expect(plan.editedShotIds).toEqual([]);
     expect(plan.gates.filter((g) => !g.passed).map((g) => g.id)).toEqual(['approved']);
 
-    const locked = await post<ProjectView>(`/v1/projects/${id}/plan/approve`, { decision: 'approve', version: 3 });
+    const locked = await post<ProjectView>(`/v1/projects/${id}/plan/approve`, { decision: 'approve', version: 4 });
     expect(locked.body.stage).toBe('LOCKED');
     const renderJob = queue.take('project.render.v2');
-    expect(renderJob.target).toBe('3');
+    expect(renderJob.target).toBe('4');
     plan = await get<PlanView>(`/v1/projects/${id}/plan`);
     expect(plan.status).toBe('locked');
     expect(plan.gates.every((g) => g.passed)).toBe(true);
     const afterLock = await app.inject({
       method: 'PATCH',
       url: `/v1/projects/${id}/shots/S01_SH01`,
-      payload: { planVersion: 3, changes: { camera: 'x y' } },
+      payload: { planVersion: 4, changes: { camera: 'x y' } },
     });
     expect(afterLock.json()).toMatchObject({ code: 'plan_locked' });
 
@@ -636,19 +754,19 @@ describe.skipIf(!url)('projects API (database)', () => {
     expect((await get<ProjectView>(`/v1/projects/${id}`)).stage).toBe('COMPLETED');
     const doc = await get<DocumentView>(`/v1/projects/${id}/documents/latest`);
     expect(doc).toMatchObject({
-      planVersion: 3,
+      planVersion: 4,
       pageCount: 4,
       paper: 'A4 landscape',
-      fileName: 'Shot-Planner_The-Boy-Who-Cried-Wolf_v3.pdf',
+      fileName: 'Shot-Planner_The-Boy-Who-Cried-Wolf_v4.pdf',
     });
-    expect(doc.url).toMatch(/^memory:\/\/tenants\/.*\/pdf\/v3-[0-9a-f]{12}\.pdf$/);
+    expect(doc.url).toMatch(/^memory:\/\/tenants\/.*\/pdf\/v4-[0-9a-f]{12}\.pdf$/);
     expect(doc.sizeBytes).toBeGreaterThan(10_000);
     await db.project.update({ where: { id }, data: { stage: 'LOCKED' } });
     await exports.render(renderJob);
     expect(await db.document.count({ where: { projectId: id } })).toBe(1);
 
     const usage = await get<UsageReport>(`/v1/projects/${id}/usage`);
-    expect(usage.totals).toMatchObject({ shots: 6, unpriced: true });
+    expect(usage.totals).toMatchObject({ shots: plan.stats.shots, unpriced: true });
     expect(usage.totals.calls).toBeGreaterThan(5);
     expect(usage.rows.filter((r) => r.code).map((r) => r.step)).toEqual(
       expect.arrayContaining(['split_story', 'quality_gates', 'render_pdf']),

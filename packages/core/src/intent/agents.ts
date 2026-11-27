@@ -10,15 +10,14 @@ import {
   type PlanEstimate,
 } from '@gcu/shared';
 import { z } from 'zod';
+import { agentTask } from '../agents/loader.js';
 import type { SlotDef } from '../conversation/engine.js';
 import type { ModelGateway } from '../gateway/gateway.js';
 import type { CallContext, ModelPricing } from '../gateway/types.js';
 import type { StoryDoc } from '../story/agents.js';
 import { countWords, findParagraph, storyForPrompt, storyPlainText } from '../story/text.js';
 
-const SHARED_RULES = `You work inside Shot Planner, a tool that turns a creator's story into a shot-by-shot plan for a short film.
-- Write in the requested language, in plain, concrete words a director can act on.
-- Never invent the creator's wishes: only what the story, their notes and their answers say.`;
+// Instructions live in packages/core/agents/intent-capture.md and the skills it names.
 
 export const FORMAT_SLOT = 'format';
 
@@ -67,17 +66,6 @@ const DeriveOutput = z.object({
     .max(10),
 });
 
-const DERIVE_SYSTEM = `${SHARED_RULES}
-
-You are the extractor preparing a short interview about how the film should look, sound and feel.
-
-Return:
-- knownFacts: what the creator has already decided about the film's look, tone, characters' feel, key moments, ending and theme. Each is a short label ("Look", "Third cry", "Ending", "Theme") and the decision in their words. source is "voice_note" or "note" for their notes, "story" when the story text itself settles it.
-- intentParagraphs: 1 to 3 short paragraphs stating the creator's intent so far, as the front page of a shot plan would. Only what is known.
-- slots: 5 to 9 decisions that would change the shots and are worth one question each, ordered by impact. Good ones: the look of a key creature or antagonist, the audience, the camera and sound for the emotional peak, the light of key moments, the final feeling. Add a follow-up slot only where an answer could open it (e.g. "phone_framing", asked only for a vertical format), and say so in its hint.
-  slotKey: lowercase words joined by underscores. label: a short brief row label ("The wolf"). topic: a noun phrase ("the wolf's look"). hint: why it matters for the shots. sceneNos and paraIds: where it applies (paraIds from the [p_…] labels).
-  initialValue: the answer when the notes or story already settle it, else null. Never include the format; it is handled separately.`;
-
 export interface DerivedIntent {
   knownFacts: Array<{ label: string; value: string; source: KnownFactSourceKind }>;
   intentParagraphs: string[];
@@ -98,7 +86,7 @@ export async function deriveIntent(
   const res = await gateway.generateJson(
     'extractor',
     { ...ctx, step: 'derive_intent' },
-    { system: DERIVE_SYSTEM, messages: [{ role: 'user', content }] },
+    { system: agentTask('intent-capture', 'derive').system, messages: [{ role: 'user', content }] },
     DeriveOutput,
     'intent_derivation',
   );
@@ -163,19 +151,6 @@ const IssuesOutput = z.object({
     .max(5),
 });
 
-const ISSUES_SYSTEM = `${SHARED_RULES}
-
-You are the interviewer reviewing a story before it is broken into shots. Find the few problems a director would raise:
-- tone: a moment that clashes with the creator's stated intent (e.g. something darker than "nobody gets hurt").
-- missing: something later visual tracks need but the story never says (e.g. a speaking character's look, a key prop, the time of day).
-- continuity: something that would not match from shot to shot (e.g. light jumping from sunset to night, a prop appearing from nowhere).
-
-Rules:
-- At most 5 issues, only real ones that would change the shots; none is fine.
-- problem: one or two sentences in plain words. quote: the exact story words it is about, or null. paraId: the [p_…] label of that paragraph, or null.
-- proposal: your suggested fix, concrete and short. The creator decides every issue; nothing is changed without them.
-- label: a short brief row label ("The wolf and the sheep").`;
-
 export async function flagIssues(
   gateway: ModelGateway,
   ctx: CallContext,
@@ -193,7 +168,7 @@ export async function flagIssues(
   const res = await gateway.generateJson(
     'interviewer',
     { ...ctx, step: 'flag_issues' },
-    { system: ISSUES_SYSTEM, messages: [{ role: 'user', content }] },
+    { system: agentTask('intent-capture', 'issues').system, messages: [{ role: 'user', content }] },
     IssuesOutput,
     'issue_scan',
   );
@@ -217,11 +192,6 @@ export async function flagIssues(
 // ---------- Front-page intent ----------
 
 const IntentSummaryOutput = z.object({ intentParagraphs: z.array(NonEmpty.max(700)).min(2).max(4) });
-
-const SUMMARY_SYSTEM = `${SHARED_RULES}
-
-Write the creator's intent for the front page of their shot plan: 2 to 4 short paragraphs in their voice ("A warm, hand-painted animated look…").
-Cover the look, the tone of key moments, how the emotional peak is filmed, the ending and the theme, using every decision given. No headings, no lists.`;
 
 export interface IntentSummaryInput {
   story: StoryDoc;
@@ -252,7 +222,7 @@ export async function writeIntentSummary(
   const res = await gateway.generateJson(
     'extractor',
     { ...ctx, step: 'intent_summary' },
-    { system: SUMMARY_SYSTEM, messages: [{ role: 'user', content }] },
+    { system: agentTask('intent-capture', 'summary').system, messages: [{ role: 'user', content }] },
     IntentSummaryOutput,
     'intent_summary',
   );

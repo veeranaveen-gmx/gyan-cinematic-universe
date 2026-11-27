@@ -39,6 +39,9 @@ export type SlotEvent =
 /** The reserved slot of the closing turn that offers the checkpoint action. */
 export const FINAL_SLOT = 'final';
 
+/** Keys with a meaning in code; an agent may never create a follow-up under them. */
+const RESERVED_SLOTS = new Set([FINAL_SLOT, 'format']);
+
 /**
  * Rebuilds slot state from the conversation's turns. Conversation state lives in rows, not memory, so any
  * process can serve the next turn, and a rewind is "mark later turns superseded, then replay".
@@ -105,8 +108,24 @@ export function questionsLeft(input: StopInput): number {
  * Deterministic checks on a model-written turn before the creator sees it. An empty list means it is usable.
  * Zod has already checked the shape (at most 3 chips, exactly one suggested, label length).
  */
-export function checkTurn(turn: ModelTurnOutput, slots: readonly SlotRecord[], chipsPerQuestion: number): string[] {
+export function checkTurn(
+  turn: ModelTurnOutput,
+  slots: readonly SlotRecord[],
+  chipsPerQuestion: number,
+  followUpsAllowed = false,
+): string[] {
   const problems: string[] = [];
+  if (turn.newSlot) {
+    if (!followUpsAllowed) problems.push('do not add a follow-up decision now; ask about an open one');
+    else if (RESERVED_SLOTS.has(turn.newSlot.slotKey))
+      problems.push(`"${turn.newSlot.slotKey}" is reserved; choose another key`);
+    else if (slots.some((s) => s.slotKey === turn.newSlot!.slotKey))
+      problems.push(`newSlot.slotKey "${turn.newSlot.slotKey}" already exists`);
+    else if (turn.slotKey !== turn.newSlot.slotKey)
+      problems.push('a turn that adds newSlot must ask about it (slotKey = newSlot.slotKey)');
+    if (problems.length) return problems;
+    slots = [...slots, followUpSlot(turn.newSlot, slots.length)];
+  }
   const slot = slots.find((s) => s.slotKey === turn.slotKey);
   if (!slot) problems.push(`slotKey "${turn.slotKey}" is not one of the open slots`);
   else if (slot.status !== 'open') problems.push(`slot "${turn.slotKey}" is already ${slot.status.replace(/_/g, ' ')}`);
@@ -117,6 +136,28 @@ export function checkTurn(turn: ModelTurnOutput, slots: readonly SlotRecord[], c
     problems.push(`chip labels are at most ${CHIP_LABEL_MAX} characters`);
   if (turn.flag && !turn.proposal) problems.push('a flagged issue needs a proposed fix');
   return problems;
+}
+
+/** The definition of a follow-up the agent adds mid-chat. */
+export function followUpDef(def: NonNullable<ModelTurnOutput['newSlot']>): SlotDef {
+  return {
+    slotKey: def.slotKey,
+    topic: def.topic,
+    label: def.label,
+    hint: def.hint,
+    paraIds: [],
+    sceneNos: def.sceneNos,
+  };
+}
+
+/** A newly registered, still open slot. */
+export function openSlot(def: SlotDef, ord: number): SlotRecord {
+  return { ...def, ord, status: 'open', value: null, updatedTurnId: null };
+}
+
+/** The slot record for a follow-up the agent adds mid-chat. */
+export function followUpSlot(def: NonNullable<ModelTurnOutput['newSlot']>, ord: number): SlotRecord {
+  return openSlot(followUpDef(def), ord);
 }
 
 /** The template question used when the model's turn fails its checks twice. */
@@ -135,6 +176,8 @@ export function fallbackTurn(slot: SlotRecord): ModelTurnOutput {
       proposal: slot.issue.proposal,
       flag: slot.issue.kind,
       irrelevant: [],
+      newSlot: null,
+      closing: null,
       done: false,
     };
   }
@@ -146,6 +189,8 @@ export function fallbackTurn(slot: SlotRecord): ModelTurnOutput {
     proposal: null,
     flag: null,
     irrelevant: [],
+    newSlot: null,
+    closing: null,
     done: false,
   };
 }
@@ -158,20 +203,28 @@ export function irrelevantSlots(turn: ModelTurnOutput, slots: readonly SlotRecor
 }
 
 /** The closing turn: offers the checkpoint action as its chip. Free text still asks for another change. */
-export function finalTurn(flow: Flow, changed: boolean): { question: string; why: string; chips: ChipView[] } {
+export function finalTurn(
+  flow: Flow,
+  changed: boolean,
+  closing: string | null = null,
+): { question: string; why: string; chips: ChipView[] } {
   if (flow === 'story') {
     return {
-      question: changed
-        ? 'Done. The story on the left is up to date. Anything else, or ready to approve?'
-        : 'That’s everything I’d change. Give it one last read: approve it, or tell me anything else you’d like to change.',
+      question: closing?.trim()
+        ? closing.trim()
+        : changed
+          ? 'Done. The story on the left is up to date. Anything else, or ready to approve?'
+          : 'That’s everything I’d change. Give it one last read: approve it, or tell me anything else you’d like to change.',
       why: 'Approving the story unlocks the questions about how the film should look and feel.',
       chips: [{ label: 'Approve story', value: 'approve', suggested: true, action: 'approve_story' }],
     };
   }
   return {
-    question: changed
-      ? 'Noted, I’ve added that to the brief. Ready to build the shot plan?'
-      : 'That’s all I need. Your film brief is on the left. Shall I build the shot plan now?',
+    question: closing?.trim()
+      ? closing.trim()
+      : changed
+        ? 'Noted, I’ve added that to the brief. Ready to build the shot plan?'
+        : 'That’s all I need. Your film brief is on the left. Shall I build the shot plan now?',
     why: 'The shot plan is the expensive step, so it waits for your go-ahead.',
     chips: [
       { label: 'Build the shot plan', value: 'approve', suggested: true, action: 'approve_intent' },

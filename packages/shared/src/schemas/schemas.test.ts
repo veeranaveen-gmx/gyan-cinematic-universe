@@ -62,6 +62,8 @@ describe('chat turn rules', () => {
       proposal: null,
       flag: null,
       irrelevant: [],
+      newSlot: null,
+      closing: null,
       done: false,
     };
     expect(ModelTurnOutput.parse(turn).chips).toHaveLength(2);

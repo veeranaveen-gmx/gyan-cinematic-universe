@@ -6,6 +6,9 @@ import {
   editImpact,
   extractStory,
   fallbackTurn,
+  followUpDef,
+  followUpSlot,
+  openSlot,
   finalTurn,
   irrelevantSlots,
   findParagraph,
@@ -30,6 +33,7 @@ import {
   flagIssues,
   writeIntentSummary,
   type ModelGateway,
+  type SlotDef,
   type SlotRecord,
   type StoryDoc,
 } from '@gcu/core';
@@ -134,6 +138,10 @@ export async function lockProject(tx: Tx, projectId: string): Promise<ProjectRow
 }
 
 async function syncSlots(tx: Tx, project: ProjectRow, flow: Flow, slots: readonly SlotRecord[]): Promise<void> {
+  // A rewind can remove follow-ups the agent had added; the table mirrors the replay exactly.
+  await tx.slotState.deleteMany({
+    where: { projectId: project.id, flow, slotKey: { notIn: slots.map((s) => s.slotKey) } },
+  });
   for (const s of slots) {
     const data = {
       value: s.value,
@@ -192,7 +200,9 @@ async function writeQuestion(
 
 function withSkips(slots: SlotRecord[], next: NextQuestion): SlotRecord[] {
   const skipped = new Set(next.skipped.map((s) => s.slotKey));
-  return slots.map((s) => (skipped.has(s.slotKey) ? { ...s, status: 'skipped' as const } : s));
+  const updated = slots.map((s) => (skipped.has(s.slotKey) ? { ...s, status: 'skipped' as const } : s));
+  // Follow-ups the agent added join the slot table, open, in the order they were added.
+  return [...updated, ...next.registered.map((def, i) => openSlot(def, updated.length + i))];
 }
 
 function questionPayload(
@@ -225,6 +235,8 @@ type NextQuestion = {
   targets: { paraIds: string[]; sceneNos: number[] };
   /** Open slots the model judged pointless after the last answer; written as skip turns. */
   skipped: SlotRecord[];
+  /** A follow-up decision the agent added; stored with the question so replay and rewind include it. */
+  registered: SlotDef[];
 };
 
 const INTENT_STAGES: ProjectStage[] = ['INTENT_CHAT', 'INTENT_REVIEW'];
@@ -266,16 +278,18 @@ export class ProjectService {
     summary: string,
     lastAnswer: { topic: string; text: string } | null,
     changed: boolean,
+    extra: { story?: StoryDoc } = {},
   ): Promise<NextQuestion> {
     const config = projectConfig(project);
     const maxTurns = flow === 'story' ? config.storyTurns : config.intentTurns;
-    const closing = (skipped: SlotRecord[] = []): NextQuestion => {
-      const f = finalTurn(flow, changed);
+    const closing = (skipped: SlotRecord[] = [], text: string | null = null): NextQuestion => {
+      const f = finalTurn(flow, changed, text);
       return {
         slotKey: FINAL_SLOT,
         payload: questionPayload({ ...f, proposal: null, flag: null }, null, true),
         targets: { paraIds: [], sceneNos: [] },
         skipped,
+        registered: [],
       };
     };
     const openIssues = slots.filter((s) => s.status === 'open' && s.issue);
@@ -289,34 +303,42 @@ export class ProjectService {
     const res = await nextTurn(this.d.gateway, this.#ctx(project, requestId), {
       flow,
       summary,
+      story: flow === 'story' ? extra.story : undefined,
       slots: askable,
       lastAnswer,
       chipsPerQuestion: config.chipsPerQuestion,
       questionsAllowed: Math.max(openIssues.length, maxTurns - asked),
+      // A follow-up digs into the answer just given, and only while there is room left for it.
+      followUpsAllowed: lastAnswer !== null && !capped && maxTurns - asked > 1,
       language: config.language,
     });
     const skipped = irrelevantSlots(res.turn, askable);
     let turn = res.turn;
     let fallback = res.fallback;
     if (turn.done) {
-      if (!openIssues.length) return closing(skipped);
+      if (!openIssues.length) return closing(skipped, turn.closing);
       // The model may not close the chat while an issue is undecided.
       turn = fallbackTurn(openIssues[0]!);
       fallback = true;
     }
-    const slot = slots.find((s) => s.slotKey === turn.slotKey)!;
+    const registered: SlotDef[] = turn.newSlot && !fallback ? [followUpDef(turn.newSlot)] : [];
+    const slot = slots.find((s) => s.slotKey === turn.slotKey) ?? followUpSlot(turn.newSlot!, slots.length);
     return {
+      registered,
       slotKey: slot.slotKey,
-      payload: questionPayload(
-        {
-          ...turn,
-          proposal: turn.proposal ?? slot.issue?.proposal ?? null,
-          flag: turn.flag ?? slot.issue?.kind ?? null,
-        },
-        slot.topic,
-        false,
-        fallback,
-      ),
+      payload: {
+        ...questionPayload(
+          {
+            ...turn,
+            proposal: turn.proposal ?? slot.issue?.proposal ?? null,
+            flag: turn.flag ?? slot.issue?.kind ?? null,
+          },
+          slot.topic,
+          false,
+          fallback,
+        ),
+        ...(registered.length ? { registers: registered } : {}),
+      },
       targets: { paraIds: slot.paraIds, sceneNos: slot.sceneNos },
       skipped,
     };
@@ -553,7 +575,9 @@ export class ProjectService {
       );
       const systemId = randomUUID();
       const slots = replaySlots([{ kind: 'register', turnId: systemId, slots: draft.slots }]);
-      const first = await this.#nextQuestion(project, requestId, 'story', slots, 0, draft.story.summary, null, false);
+      const first = await this.#nextQuestion(project, requestId, 'story', slots, 0, draft.story.summary, null, false, {
+        story: draft.story,
+      });
       const n = draft.story.scenes.length;
       const opening = `I’ve drafted ${n === 1 ? 'a short scene' : `${n} short scenes`} from your idea. ${n === 1 ? 'It’s' : 'They’re'} on the left. A few quick questions and it’s ready.`;
       const firstStage: ProjectStage = first.slotKey === FINAL_SLOT ? 'STORY_REVIEW' : 'STORY_CHAT';
@@ -990,6 +1014,8 @@ export class ProjectService {
       chipIndex = req.chipIndex;
       text = chip.label;
       value = chip.value === '@proposal' ? (q.proposal ?? chip.label) : chip.value || chip.label;
+      // "keep" means "leave the story as written" and only the story chat acts on it; in the brief, record the answer.
+      if (flow === 'intent' && value.trim().toLowerCase() === 'keep') value = chip.label;
     } else {
       text = value = req.text!;
     }
@@ -1028,6 +1054,7 @@ export class ProjectService {
       summary,
       isFinal ? null : { topic: slot?.topic ?? '', text: value },
       isFinal || Boolean(changed),
+      { story: changed ? { ...docOf(storyRow), scenes: changed.scenes, summary } : docOf(storyRow) },
     );
     const finalSlots = withSkips(slotsAfter, next);
 
@@ -1152,7 +1179,9 @@ export class ProjectService {
     // After undoing an edit, the conversation may need a fresh question.
     const next = after.open
       ? null
-      : await this.#nextQuestion(project, requestId, flow, after.slots, after.asked, summary, null, false);
+      : await this.#nextQuestion(project, requestId, flow, after.slots, after.asked, summary, null, false, {
+          story: docOf(restored ?? storyRow),
+        });
     const slotsAfter = next ? withSkips(after.slots, next) : after.slots;
     const formatSlot = slotsAfter.find((s) => s.slotKey === FORMAT_SLOT);
 
@@ -1407,7 +1436,9 @@ export class ProjectService {
       slotsAfter.find((s) => s.slotKey === storyState.open!.slotKey)?.status !== 'open';
     const replacement =
       openInvalid && STORY_CHAT_STAGES.includes(project.stage)
-        ? await this.#nextQuestion(project, requestId, 'story', slotsAfter, storyState.asked, summary, null, true)
+        ? await this.#nextQuestion(project, requestId, 'story', slotsAfter, storyState.asked, summary, null, true, {
+            story: { ...newDoc, summary },
+          })
         : null;
 
     const result = await db.$transaction(async (tx) => {

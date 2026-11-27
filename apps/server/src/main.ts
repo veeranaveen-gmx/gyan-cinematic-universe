@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALL_ADAPTERS, ModelGateway } from '@gcu/core';
+import { ALL_ADAPTERS, assertAgents, ModelGateway, REQUIRED_AGENT_TASKS } from '@gcu/core';
 import { createDb, pingDatabase } from '@gcu/db';
 import { ConfigError, loadConfig, loadRootEnvFile, redactDatabaseUrl } from '@gcu/shared/server';
 import { buildApp } from './app.js';
@@ -34,6 +34,13 @@ try {
 }
 
 const logger = createLogger(config.nodeEnv);
+// The agents' instructions are markdown files shipped with @gcu/core; a broken file stops the start, not a chat.
+try {
+  assertAgents(REQUIRED_AGENT_TASKS);
+} catch (err) {
+  logger.fatal({ err }, 'agent definitions are invalid');
+  process.exit(1);
+}
 const db = createDb(config.databaseUrl);
 const stops: (() => Promise<void>)[] = [];
 

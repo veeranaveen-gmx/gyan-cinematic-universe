@@ -28,19 +28,29 @@ export interface ApiDeps {
   resolveHost?: (host: string) => Promise<string[]>;
 }
 
+/**
+ * Runs every request under a deadline that also ends when the client goes away, so model work started for a request
+ * never outlives it. Routes may set `config.deadlineMs` for longer work.
+ */
+export function installRequestDeadline(app: FastifyInstance): void {
+  app.addHook('onRequest', (request, reply, done) => {
+    const closed = new AbortController();
+    // The response's 'close' fires when the connection ends; before the response finished, the client went away.
+    // (The request's own 'close' fires as soon as its body has been read, so it cannot be used for this.)
+    reply.raw.once('close', () => {
+      if (!reply.raw.writableFinished) closed.abort(new Error('the client closed the connection'));
+    });
+    const deadline =
+      (request.routeOptions.config as { deadlineMs?: number } | undefined)?.deadlineMs ?? INTERACTIVE_DEADLINE_MS;
+    runWithSignal(AbortSignal.any([closed.signal, AbortSignal.timeout(deadline)]), done);
+  });
+}
+
 /** Every /v1 route. Idempotency hooks sit on this scope, so they apply to all of them. */
 export function apiRoutes(deps: ApiDeps) {
   return async function register(app: FastifyInstance): Promise<void> {
     installIdempotency(app, deps.db);
-    app.addHook('onRequest', (request, reply, done) => {
-      const closed = new AbortController();
-      request.raw.once('close', () => {
-        if (!reply.raw.writableEnded) closed.abort(new Error('the client closed the connection'));
-      });
-      const deadline =
-        (request.routeOptions.config as { deadlineMs?: number } | undefined)?.deadlineMs ?? INTERACTIVE_DEADLINE_MS;
-      runWithSignal(AbortSignal.any([closed.signal, AbortSignal.timeout(deadline)]), done);
-    });
+    installRequestDeadline(app);
     await app.register(settingsRoutes(deps));
     await app.register(projectRoutes(deps.projects, deps.plans, deps.exports, deps.queue, deps.hub));
     await app.register(uploadRoutes(deps.db, deps.storage, deps.gateway));

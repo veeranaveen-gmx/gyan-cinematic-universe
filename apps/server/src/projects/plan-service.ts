@@ -1,5 +1,6 @@
 import {
   continuityCheck,
+  estimatePlan,
   planGates,
   planScenes,
   scenesForFeedback,
@@ -102,7 +103,16 @@ export class PlanService {
   }
 
   /** Everything every breakdown call needs, read from the approved story, its extraction and the approved brief. */
-  async #context(db: Tx | Db, project: ProjectRow, storyVersion: number): Promise<BreakdownContext> {
+  /**
+   * Everything a breakdown call needs. Once a plan exists, its final character and location sheets (refined by the
+   * planner with the creator's decisions) replace the raw extraction.
+   */
+  async #context(
+    db: Tx | Db,
+    project: ProjectRow,
+    storyVersion: number,
+    header?: PlanHeader,
+  ): Promise<BreakdownContext> {
     const story = await db.storyVersion.findUnique({
       where: { projectId_version: { projectId: project.id, version: storyVersion } },
     });
@@ -115,10 +125,11 @@ export class PlanService {
     if (!brief) throw new HttpProblem(409, 'intent_not_approved', 'Approve the film brief first');
     const config = projectConfig(project);
     const extraction = story.extraction as { characters: Character[]; locations: Location[] };
+    const doc = docOf(story);
     return {
-      story: docOf(story),
-      characters: extraction.characters,
-      locations: extraction.locations,
+      story: doc,
+      characters: header?.characters ?? extraction.characters,
+      locations: header?.locations ?? extraction.locations,
       lines: lines.map((l) => ({ lineId: l.lineId, speakerId: l.speakerId, paraId: l.paraId ?? '', text: l.text })),
       intentParagraphs: brief.intentParagraphs,
       decisions: [...brief.answers, ...brief.decisions].map((a) => ({ label: a.label, value: a.value })),
@@ -126,6 +137,13 @@ export class PlanService {
       shotMinSec: config.shotMinSec,
       shotMaxSec: config.shotMaxSec,
       language: config.language,
+      targetShots: estimatePlan({
+        story: doc,
+        dialogueLines: lines.length,
+        shotMinSec: config.shotMinSec,
+        shotMaxSec: config.shotMaxSec,
+        pricing: null,
+      }).shots,
     };
   }
 
@@ -140,7 +158,8 @@ export class PlanService {
     if (!project || project.stage !== 'PLANNING') return;
     const storyVersion = Number(job.target?.replace(/^v/, ''));
     const input = await this.#context(db, project, storyVersion);
-    const scenePlan = await planScenes(this.d.gateway, this.#ctx(project, `job:${project.id}:plan`), input);
+    const planned = await planScenes(this.d.gateway, this.#ctx(project, `job:${project.id}:plan`), input);
+    const scenePlan = planned.scenes;
     const brief = project.intentBrief as unknown as ApprovedBrief;
     const story = input.story;
 
@@ -178,8 +197,8 @@ export class PlanService {
         logline: locked.logline ?? story.logline,
         intentSummary: brief.intentParagraphs,
         format: parseFormat(brief.format),
-        characters: input.characters,
-        locations: input.locations,
+        characters: planned.characters,
+        locations: planned.locations,
         scenePlan,
         continuity: [],
         editedShotIds: [],
@@ -230,7 +249,7 @@ export class PlanService {
 
     const content = row.content as unknown as SceneContent;
     const header = plan.header as unknown as PlanHeader;
-    const input = await this.#context(db, project, plan.storyVersion);
+    const input = await this.#context(db, project, plan.storyVersion, header);
     const previousClosing = header.scenePlan[sceneNo! - 2]?.closing ?? null;
     const written = await writeScene(
       this.d.gateway,
@@ -250,7 +269,8 @@ export class PlanService {
         where: { id: row.id },
         data: {
           content: { ...content, scene: written.scene } as unknown as Prisma.InputJsonValue,
-          validation: { problems: written.problems },
+          // Style notes are kept for the record; only quality-gate problems decide the scene's status.
+          validation: { problems: written.problems, warnings: written.warnings },
           attempts: row.attempts + written.attempts,
           status,
         },
@@ -290,7 +310,7 @@ export class PlanService {
     const scenes = (await this.#sceneRows(db, plan))
       .map((r) => (r.content as unknown as SceneContent).scene)
       .filter((s): s is PlanScene => s !== null);
-    const input = await this.#context(db, project, plan.storyVersion);
+    const input = await this.#context(db, project, plan.storyVersion, plan.header as unknown as PlanHeader);
     const continuity = scenes.length
       ? await continuityCheck(this.d.gateway, this.#ctx(project, `job:${project.id}:continuity`), input, scenes)
       : [];
@@ -499,7 +519,7 @@ export class PlanService {
         ...content.scene,
         shots: content.scene.shots.map((s) => (s.shotId === shotId ? { ...s, ...fields, dialogue } : s)),
       };
-      const input = await this.#context(tx, locked, plan.storyVersion);
+      const input = await this.#context(tx, locked, plan.storyVersion, plan.header as unknown as PlanHeader);
       const problems = validateScene(edited, content.plan, input);
       const prev = await tx.scene.findFirst({
         where: { projectId: project.id, sceneNo },

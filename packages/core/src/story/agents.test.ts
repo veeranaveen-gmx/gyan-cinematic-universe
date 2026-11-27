@@ -94,6 +94,8 @@ describe('nextTurn', () => {
     proposal: null,
     flag: null,
     irrelevant: [],
+    newSlot: null,
+    closing: null,
     done: false,
   };
 

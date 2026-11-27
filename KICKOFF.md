@@ -809,6 +809,23 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
   - `usage.csv` uses the brief's columns, times in the creator's time zone, and a TOTAL row; cells that start with a formula character are neutralised.
   - `usage-per-shot.csv` gives the cost of each shot.
 
+**Agents (28 Nov 2026).** The two conversations run as two agents defined in markdown, not in code:
+- **Files:**
+  - `packages/core/agents/story-narrator.md`: draft, scene-by-scene turns, applying answers, inline edits.
+  - `packages/core/agents/intent-capture.md`: derive, issues, coverage-driven turns, front-page summary.
+  - `packages/core/skills/*.md`: shared skills (house style, asking questions, follow-ups, scene discussion, coverage, issues).
+- **Composition:** an agent's front matter names its role and skills. Each `# task` section is combined with its skills into the instructions, hashed into a version (`story-narrator@…`), checked at server start, and shipped in the package.
+- **One action per turn:** ask about an open decision, propose a story change (shown in the existing proposal box with "Use that" / "Keep it as written"), add one follow-up decision after a vague or opening answer (`newSlot`, stored with the question so reloads and rewinds replay it), or finish with its own closing message.
+- **Still enforced in code:** one question, at most 3 chips with one suggested, the question caps, every issue decided, the approvals, the gates, the budget and metering. The UI and API are unchanged.
+- **Planning quality** (after the first real runs):
+  - one plan scene per story scene;
+  - a shot budget from the story's length;
+  - short fields (word limits with 1.5× tolerance), names rather than IDs in prose;
+  - final concrete character and location sheets;
+  - approval blocked while any scene still has a problem.
+
+  The sample now plans as 3 scenes and 19–20 shots, with all 13 dialogue lines verbatim (target 3 scenes, 17 shots).
+
 **Phase 7: Deploy and submit**
 - Deploy to the GCP VM (section 10): copy `.env`, run migrations, `docker compose up -d`, HTTPS on the domain, firewall allow-list.
 - Connect providers and enter prices in Settings on the deployed product.

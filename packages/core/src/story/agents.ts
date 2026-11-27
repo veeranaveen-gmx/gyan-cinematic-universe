@@ -11,6 +11,7 @@ import {
 } from '@gcu/shared';
 import { z } from 'zod';
 import { checkTurn, fallbackTurn, type SlotDef, type SlotRecord } from '../conversation/engine.js';
+import { agentTask } from '../agents/loader.js';
 import { GatewayError } from '../gateway/errors.js';
 import type { ModelGateway } from '../gateway/gateway.js';
 import type { CallContext } from '../gateway/types.js';
@@ -54,23 +55,7 @@ const DraftOutput = z.object({
     .max(8),
 });
 
-const DRAFT_SYSTEM = `${SHARED_RULES}
-
-You are the story partner. From the creator's idea (and any notes about how it should feel), write a first draft of a short film story, then list the open decisions worth asking the creator about.
-
-Story rules:
-- 2 to 4 scenes, each with a short title and 3 to 8 paragraphs. One to three minutes of screen time in total.
-- Show, don't tell: concrete places, actions, sounds and light that a director can film. Put spoken lines in curly double quotes “like this”, with the speaker named nearby.
-- Name every character and place the first time it appears, and keep names consistent.
-- Follow the creator's notes about tone, look and ending exactly where they give them.
-
-Decision rules ("slots"):
-- 3 to 6 slots, ordered by how much they change the film: e.g. the protagonist's name and age, the tone of key beats, a repeated line or motif, the ending, the stakes.
-- Only list decisions the creator has not already made in their idea or notes.
-- slotKey: lowercase words joined by underscores. topic: a short noun phrase used in sentences like "covered by your edit: <topic>" (e.g. "the ending"). hint: one sentence on why it matters for the film.
-- sceneNo and paragraphNos (1-based within that scene) point at the paragraphs the decision would change.
-
-summary: 80 to 150 words covering the plot, the characters and the tone, for use in later prompts instead of the whole story.`;
+/** The story narrator's draft instructions live in packages/core/agents/story-narrator.md. */
 
 export interface DraftInput {
   idea: string;
@@ -91,7 +76,7 @@ export async function draftStory(gateway: ModelGateway, ctx: CallContext, input:
     'story_partner',
     { ...ctx, step: 'story_draft' },
     {
-      system: DRAFT_SYSTEM,
+      system: agentTask('story-narrator', 'draft').system,
       messages: [{ role: 'user', content: `Language: ${input.language}\n\nThe idea:\n${input.idea}${notes}` }],
     },
     DraftOutput,
@@ -113,38 +98,13 @@ export async function draftStory(gateway: ModelGateway, ctx: CallContext, input:
 
 // ---------- Next question ----------
 
-const STORY_TURN_SYSTEM = `${SHARED_RULES}
-
-You are the story partner in a short chat that improves a drafted story one decision at a time. Choose the single most useful open decision and ask about it.
-
-Rules:
-- Pick slotKey from the open decisions listed. Never ask about anything already answered or covered.
-- question: one or two short sentences, naming characters as the story does. why: one sentence on how it changes the film.
-- chips: 2 or 3 answers the creator can tap, each label at most 25 characters. Mark exactly one as suggested: the one that best fits what they have chosen so far.
-  Each chip's value is the concrete change to make to the story, written as an instruction (e.g. "Name the boy Theo and make him ten"). A chip that keeps the story as it is has the value "keep".
-- If an earlier answer makes a decision riskier (e.g. a darker beat after a playful tone), say so briefly in why and suggest the consistent option.
-- proposal and flag are null in the story chat.
-- irrelevant: open decisions that the creator's answers have made pointless; usually empty.
-- done is true only when no open decision would noticeably change the film; still fill the other fields for the best remaining decision.`;
-
-const INTENT_TURN_SYSTEM = `${SHARED_RULES}
-
-You are the interviewer: a director's assistant asking how the film should look, sound and feel. Choose the single most useful open decision and ask about it.
-
-Rules:
-- Pick slotKey from the open decisions listed. Never ask about anything already answered.
-- question: one or two short sentences. why: one sentence on what it changes in the shots.
-- chips: 2 or 3 answers, each label at most 25 characters, exactly one suggested (the one most consistent with earlier answers). value: the answer as a full phrase.
-- For an issue decision (its hint says "issue"), set flag to its kind, put your suggested fix in proposal, and offer the chips "Use that" (value "@proposal", suggested) and "Keep it as written".
-- Otherwise proposal and flag are null. Never drop an issue; the creator decides every one.
-- Suggested fixes may depend on earlier answers: adjust proposal to fit them.
-- irrelevant: open non-issue decisions that earlier answers have made pointless (e.g. phone framing after a wide cinema format).
-- For the "format" decision, every chip value must be exactly one of: 16:9 · 24 fps, 2.39:1 · 24 fps, 9:16 · 30 fps, 1:1 · 24 fps.
-- done is true only when no open decision would noticeably change the shots.`;
-
 export interface TurnInput {
   flow: 'story' | 'intent';
   summary: string;
+  /** The story narrator discusses scenes, so it gets the whole story with paragraph IDs. */
+  story?: StoryDoc;
+  /** Whether the agent may add a follow-up decision on this turn (within the question cap). */
+  followUpsAllowed?: boolean;
   slots: readonly SlotRecord[];
   lastAnswer: { topic: string; text: string } | null;
   chipsPerQuestion: number;
@@ -185,18 +145,23 @@ function slotLines(slots: readonly SlotRecord[]): { open: string; known: string 
 /** One chat question from the model, checked in code; retried once, then a template question (KICKOFF.md section 4). */
 export async function nextTurn(gateway: ModelGateway, ctx: CallContext, input: TurnInput): Promise<TurnResult> {
   const { open, known } = slotLines(input.slots);
-  const system = input.flow === 'story' ? STORY_TURN_SYSTEM : INTENT_TURN_SYSTEM;
+  // Each flow is its own agent, defined in markdown (packages/core/agents/*.md).
+  const system = agentTask(input.flow === 'story' ? 'story-narrator' : 'intent-capture', 'turn').system;
   const role = input.flow === 'story' ? 'story_partner' : 'interviewer';
   const base = [
+    // Stable parts first (the story changes only when an answer changes it), so the provider can cache them.
     `Language: ${input.language}`,
-    `Chips per question: at most ${input.chipsPerQuestion}. Questions still allowed: ${input.questionsAllowed}.`,
+    input.story ? `Story:\n${storyForPrompt(input.story)}` : '',
     `Story summary:\n${input.summary}`,
+    `Chips per question: at most ${input.chipsPerQuestion}. Questions still allowed: ${input.questionsAllowed}. Follow-ups allowed: ${input.followUpsAllowed ? 'yes' : 'no'}.`,
     `Already decided:\n${known}`,
     `Open decisions:\n${open}`,
     input.lastAnswer
       ? `The creator's last answer (${input.lastAnswer.topic}): ${input.lastAnswer.text}`
       : 'This is the first question.',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -213,7 +178,7 @@ export async function nextTurn(gateway: ModelGateway, ctx: CallContext, input: T
         // This loop repairs bad turns itself, with the reasons; the gateway must not retry blindly as well.
         { invalidOutputRetries: 0 },
       );
-      problems = checkTurn(res.value, input.slots, input.chipsPerQuestion);
+      problems = checkTurn(res.value, input.slots, input.chipsPerQuestion, input.followUpsAllowed ?? false);
       if (problems.length === 0) return { turn: res.value, fallback: false };
     } catch (e) {
       if (!(e instanceof GatewayError) || e.kind !== 'invalid_output') throw e;
@@ -231,17 +196,6 @@ const ApplyOutput = z.object({
   changes: z.array(z.object({ paraId: ParaId, text: NonEmpty })).max(30),
   summary: NonEmpty.max(1500),
 });
-
-const APPLY_SYSTEM = `${SHARED_RULES}
-
-You are the story editor. Apply the creator's decision to the story with the smallest change that fully carries it out.
-
-Rules:
-- Return only the paragraphs that change, each with its existing paraId and its complete new text. Keep every other word as it is.
-- Keep names, tense, voice and spoken lines consistent across the whole story (a new name must be changed everywhere it appears).
-- Do not add new characters or places unless the decision asks for them. Keep spoken lines in curly double quotes.
-- If the decision means "keep it as written", return no changes.
-- summary: the updated running summary (80 to 150 words) of the whole story after the change.`;
 
 export interface ApplyInput {
   story: StoryDoc;
@@ -270,7 +224,7 @@ export async function applyToStory(gateway: ModelGateway, ctx: CallContext, inpu
   const res = await gateway.generateJson(
     'story_editor',
     { ...ctx, step: 'story_apply' },
-    { system: APPLY_SYSTEM, messages: [{ role: 'user', content }] },
+    { system: agentTask('story-narrator', 'apply').system, messages: [{ role: 'user', content }] },
     ApplyOutput,
     'story_change',
   );
@@ -294,16 +248,6 @@ const EditOutput = z.object({
   text: NonEmpty.max(6000),
   answers: z.array(z.object({ slotKey: Slug, value: NonEmpty.max(300) })).max(6),
 });
-
-const EDIT_SYSTEM = `${SHARED_RULES}
-
-You are the story editor making one inline edit the creator asked for.
-
-Rules:
-- If a selection is given, return only the replacement for the selected words: a phrase of similar length that fits the sentence around it, never a whole new sentence spliced in.
-- Otherwise return the complete rewritten paragraph.
-- Change only what the instruction needs. Keep names, tense and voice. Do not add new characters or places unless the instruction asks for them.
-- answers: open decisions (from the list given) that this instruction clearly settles, with the value it implies. Usually empty.`;
 
 export interface EditInput {
   story: StoryDoc;
@@ -349,7 +293,7 @@ export async function proposeEdit(gateway: ModelGateway, ctx: CallContext, input
   const res = await gateway.generateJson(
     'story_editor',
     { ...ctx, step: 'story_edit' },
-    { system: EDIT_SYSTEM, messages: [{ role: 'user', content }] },
+    { system: agentTask('story-narrator', 'edit').system, messages: [{ role: 'user', content }] },
     EditOutput,
     'story_edit',
   );
