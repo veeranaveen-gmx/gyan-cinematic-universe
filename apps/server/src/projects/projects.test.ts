@@ -21,6 +21,7 @@ import { signInInjects } from '../test/auth.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
 import type { JobQueue, ProjectJob, QueueName } from '../jobs/queue.js';
 import { createLogger } from '../logger.js';
+import { LookService } from '../look/service.js';
 import { ExportService } from '../export/service.js';
 import type { ObjectStorage } from '../storage/s3.js';
 import { PlanService } from './plan-service.js';
@@ -318,6 +319,7 @@ describe.skipIf(!url)('projects API (database)', () => {
         projects: service,
         plans,
         exports,
+        look: new LookService({ db, gateway, config: store, plans, queue, storage: null, appSecret, logger }),
         queue,
         hub: null,
         storage: null,

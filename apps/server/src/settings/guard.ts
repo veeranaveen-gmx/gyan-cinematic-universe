@@ -6,12 +6,15 @@ export const PROVIDER_NAMES: Record<Provider, string> = {
   anthropic: 'Anthropic',
   gemini: 'Gemini',
   ollama: 'Ollama',
+  vertex: 'Vertex AI',
 };
 
 const CAPABILITY_NAMES: Record<Capability, string> = {
   text: 'text',
   json: 'structured output',
   audio: 'audio input',
+  image: 'image generation',
+  vision: 'image input',
 };
 
 export interface RoleChoice {

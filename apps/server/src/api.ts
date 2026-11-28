@@ -8,6 +8,8 @@ import type { EventHub } from './events/bus.js';
 import type { ExportService } from './export/service.js';
 import type { PrismaGatewayStore } from './gateway/store.js';
 import { installIdempotency } from './idempotency.js';
+import { lookRoutes } from './look/routes.js';
+import type { LookService } from './look/service.js';
 import type { JobQueue } from './jobs/queue.js';
 import { projectRoutes } from './projects/routes.js';
 import type { PlanService } from './projects/plan-service.js';
@@ -25,6 +27,7 @@ export interface ApiDeps {
   projects: ProjectService;
   plans: PlanService;
   exports: ExportService;
+  look: LookService;
   queue: JobQueue;
   hub: EventHub | null;
   storage: ObjectStorage | null;
@@ -65,5 +68,6 @@ export function apiRoutes(deps: ApiDeps) {
     await app.register(settingsRoutes(deps));
     await app.register(projectRoutes(deps.projects, deps.plans, deps.exports, deps.queue, deps.hub));
     await app.register(uploadRoutes(deps.db, deps.storage, deps.gateway));
+    await app.register(lookRoutes(deps.look));
   };
 }

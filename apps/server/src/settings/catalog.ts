@@ -56,6 +56,7 @@ export function pricingOf(row: ModelRow): ModelPricing {
     cachedInPerMTok: num(row.priceCachedInPerMtok),
     outPerMTok: num(row.priceOutPerMtok),
     gpuSecond: num(row.gpuSecondPrice),
+    imageOutPerMTok: num(row.priceImageOutPerMtok),
   };
 }
 
@@ -63,6 +64,8 @@ export function pricingOf(row: ModelRow): ModelPricing {
 export function isUnpriced(row: ModelRow): boolean {
   const p = pricingOf(row);
   if (row.provider === 'ollama') return p.gpuSecond === null && (p.inPerMTok === null || p.outPerMTok === null);
+  // A model that draws must also price its image tokens, or cost per final image reads low.
+  if (capabilitiesOf(row).includes('image') && p.imageOutPerMTok === null) return true;
   return p.inPerMTok === null || p.outPerMTok === null;
 }
 
@@ -99,6 +102,7 @@ export function modelView(row: ModelRow, connections: ReadonlyMap<string, Connec
     priceCachedInPerMTok: p.cachedInPerMTok,
     priceOutPerMTok: p.outPerMTok,
     gpuSecondPrice: p.gpuSecond,
+    priceImageOutPerMTok: p.imageOutPerMTok,
     enabled: row.enabled,
     unpriced: isUnpriced(row),
     scope: row.tenantId === null ? ('platform' as const) : ('workspace' as const),

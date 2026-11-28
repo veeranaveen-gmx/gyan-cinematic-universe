@@ -45,6 +45,8 @@ const model = (modelId: string, capabilities: DiscoveredModel['capabilities']): 
   maxOutputTokens: null,
 });
 
+/** Track 02 roles; their default models are on Vertex AI. */
+const IMAGE_ROLES: ReadonlySet<string> = new Set(['storyboarder', 'illustrator', 'vision_reviewer']);
 describe.skipIf(!url)('settings API (database)', () => {
   let db: Db;
   let app: Awaited<ReturnType<typeof buildApp>>;
@@ -128,8 +130,10 @@ describe.skipIf(!url)('settings API (database)', () => {
     expect(await db.auditLog.count({ where: { action: 'profile.update' } })).toBe(1);
   });
 
-  it('shows every job blocked until OpenAI is connected', async () => {
-    for (const r of await roles()) expect(r.problems).toContain('OpenAI is not connected');
+  it('shows every job blocked until its provider is connected', async () => {
+    for (const r of await roles()) {
+      expect(r.problems).toContain(IMAGE_ROLES.has(r.role) ? 'Vertex AI is not connected' : 'OpenAI is not connected');
+    }
   });
 
   it('connects a provider: encrypts the key, never returns or logs it, and adds new models', async () => {
@@ -152,7 +156,30 @@ describe.skipIf(!url)('settings API (database)', () => {
     const audits = await db.auditLog.findMany({ where: { tenantId: DEFAULT_TENANT_ID } });
     expect(JSON.stringify(audits)).not.toContain(KEY);
 
-    for (const r of await roles()) expect(r.problems).toEqual([]);
+    for (const r of await roles()) {
+      // The image roles default to Vertex AI, which this test does not connect.
+      expect(r.problems).toEqual(IMAGE_ROLES.has(r.role) ? ['Vertex AI is not connected'] : []);
+    }
+  });
+
+  it('takes only a service account JSON key for Vertex AI, and never stores anything else', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/v1/settings/providers/vertex',
+      payload: { apiKey: 'AIza-not-a-service-account-key' },
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'invalid_key' });
+    const region = await app.inject({
+      method: 'PUT',
+      url: '/v1/settings/providers/vertex',
+      payload: {
+        apiKey: JSON.stringify({ type: 'service_account', client_email: 'a@b.iam', private_key: 'k', project_id: 'p' }),
+        baseUrl: 'https://example.com',
+      },
+    });
+    expect(region.statusCode).toBe(422);
+    expect(await db.providerConnection.count({ where: { provider: 'vertex' } })).toBe(0);
   });
 
   it('keeps the stored key when only the address changes', async () => {
@@ -308,7 +335,7 @@ describe.skipIf(!url)('settings API (database)', () => {
     await app.inject({ method: 'PATCH', url: '/v1/settings/providers/openai', payload: { paused: false } });
     const all = await app.inject({ method: 'POST', url: '/v1/settings/roles/test' });
     const body = all.json<{ ok: boolean; roles: Array<{ role: string; ok: boolean }> }>();
-    expect(body.roles.filter((r) => !r.ok).map((r) => r.role)).toEqual(['transcriber']);
+    expect(body.roles.filter((r) => !r.ok).map((r) => r.role)).toEqual(['transcriber', ...IMAGE_ROLES]);
 
     const del = await app.inject({ method: 'DELETE', url: '/v1/settings/providers/openai' });
     expect(del.statusCode).toBe(204);

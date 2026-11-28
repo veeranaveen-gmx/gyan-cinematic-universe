@@ -4,6 +4,7 @@ import type { AdminUserListResponse, AdminUserView, ProjectListResponse, Session
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { apiRoutes } from '../api.js';
 import { buildApp } from '../app.js';
+import { LookService } from '../look/service.js';
 import { ExportService } from '../export/service.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
 import type { JobQueue } from '../jobs/queue.js';
@@ -69,6 +70,16 @@ describe.skipIf(!url)('sign-in, sign-up and Manage users (database)', () => {
         projects,
         plans,
         exports,
+        look: new LookService({
+          db,
+          gateway,
+          config: store,
+          plans,
+          queue: idleQueue,
+          storage: null,
+          appSecret: Buffer.alloc(32, 9),
+          logger,
+        }),
         queue: idleQueue,
         hub: null,
         storage: null,

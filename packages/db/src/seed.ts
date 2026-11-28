@@ -15,8 +15,12 @@ const SEED_MODELS: { modelId: string; capabilities: Capability[] }[] = [
   { modelId: 'gpt-transcribe', capabilities: ['audio'] },
 ];
 
-/** The "OpenAI only" preset (KICKOFF.md section 6). */
-const SEED_ROLES: Record<AgentRole, string> = {
+/**
+ * The "OpenAI only" preset (KICKOFF.md section 6) for the text and audio roles. The image roles (storyboarder,
+ * illustrator, vision_reviewer) get their Vertex AI defaults from the 20261129000100_vertex_catalog migration.
+ */
+type TextRole = Exclude<AgentRole, 'storyboarder' | 'illustrator' | 'vision_reviewer'>;
+const SEED_ROLES: Record<TextRole, string> = {
   story_partner: 'gpt-6.2-sol',
   story_editor: 'gpt-6.2-sol',
   interviewer: 'gpt-6.2-sol',

@@ -187,6 +187,7 @@ export class PrismaGatewayStore implements GatewayConfigPort, BudgetPort, UsageP
         inputTokens: row.inputTokens,
         cachedInputTokens: row.cachedInputTokens,
         outputTokens: row.outputTokens,
+        images: row.images,
         gpuSeconds: new Prisma.Decimal(row.gpuSeconds.toFixed(3)),
         costUsd: new Prisma.Decimal(row.costUsd.toFixed(6)),
         latencyMs: row.latencyMs,

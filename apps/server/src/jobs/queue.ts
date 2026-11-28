@@ -16,6 +16,9 @@ export const QUEUES = {
   writeScene: 'project.write_scene.v2',
   finalizePlan: 'project.finalize_plan.v2',
   render: 'project.render.v2',
+  // Track 02: one job per image version (target = the look_images row id), one per scene board (target = sceneId).
+  lookImage: 'look.image.v1',
+  lookBoard: 'look.board.v1',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -54,6 +57,9 @@ export class PgBossQueue implements JobQueue {
   }
 }
 
+/** Image jobs draw at up to 2K and may retry a slow provider inside the gateway, so they get longer than text jobs. */
+const LONG_QUEUES: ReadonlySet<string> = new Set([QUEUES.lookImage, QUEUES.lookBoard]);
+
 export async function createQueues(boss: PgBoss): Promise<void> {
   for (const name of Object.values(QUEUES)) {
     await boss.createQueue(name, {
@@ -62,7 +68,7 @@ export async function createQueues(boss: PgBoss): Promise<void> {
       retryDelay: 5,
       retryBackoff: true,
       // Model jobs time out after 5 minutes (KICKOFF.md section 4); the job's signal then aborts its model calls.
-      expireInSeconds: 300,
+      expireInSeconds: LONG_QUEUES.has(name) ? 900 : 300,
     });
   }
 }

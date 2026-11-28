@@ -372,6 +372,14 @@ export class ModelGateway {
     if (model.capabilities.includes('text')) {
       return this.generateText('story_editor', ctx, CHECK_REQUEST, { profile: { ...profile, role: 'story_editor' } });
     }
+    if (model.capabilities.includes('image')) {
+      // Drawing a test picture costs real money; image models also answer in words, so a few words prove the
+      // connection, the key and access to this exact model.
+      const textual: ResolvedModel = { ...model, capabilities: [...model.capabilities, 'text'] };
+      return this.generateText('story_editor', ctx, CHECK_REQUEST, {
+        profile: { ...profile, role: 'story_editor', primary: textual, params: { maxOutputTokens: 64 } },
+      });
+    }
     return this.transcribe(
       ctx,
       { bytes: silentWav(500), mimeType: 'audio/wav', fileName: 'check.wav' },

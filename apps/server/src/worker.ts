@@ -1,9 +1,11 @@
 import type { Db } from '@gcu/db';
+import { runWithSignal } from './call-scope.js';
 import type { PgBoss } from 'pg-boss';
 import { registerMaintenance } from './jobs/maintenance.js';
 import { QUEUES, type ProjectJob } from './jobs/queue.js';
 import type { Logger } from './logger.js';
 import type { ExportService } from './export/service.js';
+import type { LookService } from './look/service.js';
 import type { PlanService } from './projects/plan-service.js';
 import type { ProjectService } from './projects/service.js';
 
@@ -25,6 +27,7 @@ export async function startWorker(
   projects: ProjectService,
   plans: PlanService,
   exports: ExportService,
+  look: LookService,
 ): Promise<Worker> {
   await registerMaintenance(boss, db, logger);
   const handlers: Record<string, (job: ProjectJob) => Promise<void>> = {
@@ -42,6 +45,18 @@ export async function startWorker(
       await projects.runJob(name, job.data, job.retryCount, () => handler(job.data), job.signal);
     });
   }
+  // Track 02 image jobs: a failure marks that one image failed for a person, never the whole project.
+  const lookHandlers: Record<string, (job: ProjectJob) => Promise<void>> = {
+    [QUEUES.lookImage]: (job) => look.generate(job),
+    [QUEUES.lookBoard]: (job) => look.board(job),
+  };
+  for (const [name, handler] of Object.entries(lookHandlers)) {
+    await boss.work<ProjectJob>(name, { localConcurrency: JOB_CONCURRENCY }, async ([job]) => {
+      if (!job) return;
+      await look.runJob(name, job.data, job.retryCount, () => runWithSignal(job.signal, () => handler(job.data)));
+    });
+  }
+  Object.assign(handlers, lookHandlers);
   logger.info({ queues: Object.keys(handlers) }, 'workers started');
   return {
     async stop() {

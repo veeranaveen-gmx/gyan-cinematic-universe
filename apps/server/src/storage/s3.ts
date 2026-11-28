@@ -111,4 +111,17 @@ export const storageKeys = {
   upload: (tenantId: string, uploadId: string) => `tenants/${tenantId}/uploads/${uploadId}`,
   pdf: (tenantId: string, projectId: string, version: number) =>
     `tenants/${tenantId}/projects/${projectId}/pdf/v${version}.pdf`,
+  /** Track 02 images: one object per version, never overwritten. */
+  lookImage: (
+    tenantId: string,
+    projectId: string,
+    planVersion: number,
+    kind: string,
+    subject: string,
+    version: number,
+  ) => `tenants/${tenantId}/projects/${projectId}/look/p${planVersion}/${kind}/${subject}-v${version}.png`,
+  lookUpload: (tenantId: string, projectId: string, id: string) =>
+    `tenants/${tenantId}/projects/${projectId}/look/uploads/${id}`,
+  lookExport: (tenantId: string, projectId: string, stamp: string) =>
+    `tenants/${tenantId}/projects/${projectId}/look/exports/${stamp}.zip`,
 };
