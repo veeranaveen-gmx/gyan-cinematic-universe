@@ -675,26 +675,47 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
   - 99.9% of jobs complete without manual intervention.
   - PDF render under 60 s for 30 scenes.
 - **Environments:** local (`pnpm dev`) and the GCP VM.
-- **CI/CD:**
-  - GitHub Actions runs lint, typecheck, test and build, then builds the image tagged with the git SHA.
-  - **VM deploy:** `prisma migrate deploy` against `DATABASE_URL`, then `docker compose pull && docker compose up -d` on the VM. Rollback means redeploying the previous SHA.
+- **Releases (decided 28 Nov 2026): manual, no CI/CD for now.**
+  - Run `pnpm lint typecheck test build` locally before pushing. Push to a branch, deploy and check that branch on the VM, then merge to `main` and deploy `main`.
+  - **VM deploy:** check out the commit on the VM, build the image there tagged with the short git SHA, run `migrate`, then `up -d` (commands in "Deployment on GCP" below). Rollback means `up -d` with the previous SHA's image, which stays on the VM.
+  - The VM stores no GitHub credential. Code reaches it by `git pull` over SSH agent forwarding (`gcloud compute ssh gcu-vm -- -A`) or as a git bundle copied from a laptop.
+  - CI (GitHub Actions) and a registry come back when the team asks for them.
 
 ### Deployment on GCP
 
+*Status: live since 28 Nov 2026 at **https://34-47-152-109.sslip.io**. Verified: web healthy, worker running, `/readyz` 200, 5 migrations applied, S3 configured, Let's Encrypt certificate, http redirects to https, unauthenticated API returns 401.*
+
 | Piece | How it runs |
 |---|---|
-| Database | The existing Cloud SQL for PostgreSQL instance, one database `gcu`, TLS required, automated backups and point-in-time recovery |
-| VM | One Compute Engine VM (start with 4 vCPU / 16 GB) with Docker only. **No state on its disk** besides `.env` |
-| Containers (`infra/compose.vm.yml`) | `caddy` (HTTPS for your domain, SSE-friendly proxy) · `web` (the image with `ROLE=web`) · `worker` (the same image with `ROLE=worker`) |
-| Files | AWS S3 bucket (private) |
-| Config | `.env` on the VM with the eight variables, readable only by root |
-| Logs | Docker JSON logs (optionally shipped to Cloud Logging with the Ops Agent) |
+| GCP project | `gyan-cinematic-universe-516107`, region `asia-south1` (Mumbai, same as S3), zone `asia-south1-a` |
+| Database | The existing Cloud SQL for PostgreSQL instance (project `gmx-veril-ai`), one database `gcu`, TLS required, automated backups and point-in-time recovery. Reached through `DATABASE_URL` in `.env`; currently open to all networks (see Known limits) |
+| VM | `gcu-vm`: e2-medium (2 vCPU / 4 GB) with 2 GB swap, Debian 12, 50 GB balanced disk, shielded VM, Docker and Compose only. Static IP `34.47.152.109` (`gcu-ip`). Firewall `gcu-allow-web` opens 80 and 443. **No state on its disk** besides `.env` and the image cache. Sized for the build on the VM (peak about 2–3 GB); resize when modules 2–5 need it |
+| Containers (`infra/compose.vm.yml`) | `caddy` (HTTPS, SSE-friendly proxy) · `web` (the image with `ROLE=web`) · `worker` (the same image with `ROLE=worker`) |
+| Domain and TLS | `34-47-152-109.sslip.io`, a free wildcard DNS name that resolves to the VM's IP, so Caddy gets a real Let's Encrypt certificate. A purchased domain replaces it by changing `GCU_DOMAIN` (section 12) |
+| Files | AWS S3 bucket `gcu-bucket` (private, `ap-south-1`). Browsers upload straight to S3, so the bucket's CORS rules must list every site origin: today `https://34-47-152-109.sslip.io` and `http://localhost:5173`. **Add the new origin to the bucket's CORS before switching domains**, or uploads fail with a CORS error |
+| Config | `~/gcu/.env` on the VM with the eight variables, mode 600, `NODE_ENV=production`. Never committed, never in the image |
+| Logs | Docker JSON logs, 20 MB × 5 per container (optionally shipped to Cloud Logging with the Ops Agent) |
+
+**Release on the VM** (connect with `gcloud compute ssh gcu-vm --zone=asia-south1-a --project=gyan-cinematic-universe-516107 -- -A`):
+
+```bash
+cd ~/gcu && git fetch origin && git checkout <branch-or-main> && git pull --ff-only
+export GCU_DOMAIN=34-47-152-109.sslip.io GCU_IMAGE=gcu-app:$(git rev-parse --short HEAD)
+docker compose -f infra/compose.vm.yml build
+docker compose -f infra/compose.vm.yml run --rm migrate
+docker compose -f infra/compose.vm.yml up -d
+curl -fsS https://$GCU_DOMAIN/readyz
+# rollback: GCU_IMAGE=gcu-app:<previous-sha> docker compose -f infra/compose.vm.yml up -d
+```
+
+Never run `seed` against this database (it is already seeded). The first owner is set once with `docker compose -f infra/compose.vm.yml run --rm -it --entrypoint node web dist/bin/set-admin.js --email <email>`.
 
 **Rules that keep this production-grade (Rule 27):**
-- One CI-built image; nothing is installed or configured by hand.
+- One image per commit, tagged with its SHA and built from a clean checkout; nothing inside the containers is configured by hand.
 - No process keeps anything in memory or on local disk that another copy would need.
 - The same image and variables run unchanged on Cloud Run or more VMs.
 - **Known limits:** one VM is a single point of failure, and the in-process sign-in rate limits count per instance. Both are acceptable for the hackathon, but neither is the production setup (a shared limiter such as Redis comes with several instances).
+- **Security follow-ups after submission:** limit Cloud SQL's authorized networks to `34.47.152.109/32`, rotate the database password, and add the Cloud SQL server CA (`sslmode=verify-ca`).
 
 **Production path (same image; configuration changes only):** web on Cloud Run (at least 3 instances, SSE timeout 3600 s), workers on Cloud Run or several VMs, Cloud SQL high availability plus a read replica on private IP, a session-mode pooler, sign-in with row-level security, and a CDN for the static web build.
 
@@ -867,7 +888,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
   The sample now plans as 3 scenes and 19–20 shots, with all 13 dialogue lines verbatim (target 3 scenes, 17 shots).
 
 **Phase 7: Deploy and submit**
-- Deploy to the GCP VM (section 10): copy `.env`, run migrations, `docker compose up -d`, HTTPS on the domain, firewall allow-list.
+- Deploy to the GCP VM (section 10): copy `.env`, run migrations, `docker compose up -d`, HTTPS on the domain, firewall allow-list. *Done 28 Nov 2026: live at https://34-47-152-109.sslip.io, all checks green (section 10).*
 - Connect providers and enter prices in Settings on the deployed product.
 - Run both entry points on the sample pack (plus the voice note); save the PDFs and usage CSVs as the submitted outputs.
 - README: how to run, which models it calls, and where keys go (AI keys in Settings, encrypted in the database; the eight variables in `.env`).
@@ -913,12 +934,12 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 | Decision | Default for now |
 |---|---|
-| Deployment | **Decided:** one GCP Compute Engine VM running Docker Compose (Caddy + the app image as web and worker), the existing Cloud SQL for PostgreSQL, and AWS S3 for files. Production path in section 10 |
+| Deployment | **Decided:** one GCP Compute Engine VM (`gcu-vm`, e2-medium) running Docker Compose (Caddy + the app image as web and worker), the existing Cloud SQL for PostgreSQL, and AWS S3 for files. Manual releases, branch first then `main`; no CI/CD for now. Production path in section 10 |
 | Background jobs | **Decided:** `pg-boss` on the same Postgres database. No Temporal, Redis or PgBouncer |
 | Database connection | **Decided:** one `DATABASE_URL` in the git-ignored `.env`, used everywhere. The instance requires TLS (`sslmode=require`). It's reachable on a public IP for now; restrict its authorized networks to the VM, and use private IP in production |
 | Files | **Decided:** AWS S3; bucket and keys in `.env` (to be added) |
 | Region | The Cloud SQL instance's region for the VM; pick the S3 region closest to it |
-| Domain and TLS | A domain you own, pointed at the VM's static IP; Caddy issues the certificate |
+| Domain and TLS | **Now:** `34-47-152-109.sslip.io` (free, real certificate). **Later:** a domain you own; add an A record to `34.47.152.109`, add the new origin to the S3 bucket's CORS, set `GCU_DOMAIN` and run `up -d`; Caddy issues the certificate |
 | Models | **Decided:** whatever is configured in Settings (OpenAI, Anthropic, Gemini, Ollama), including for the judged run. Seeded with the OpenAI-only preset. Every model in use must have prices in Settings, so cost per shot is exact |
 | Target size per project | Up to 30 scenes, 3–6 s shots; the sample is 3 scenes, 17 shots, 73 s; make both configurable |
 | Detail level | `core` by default; `extended` only on request |
