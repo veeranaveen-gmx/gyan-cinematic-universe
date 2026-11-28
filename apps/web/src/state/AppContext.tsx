@@ -49,10 +49,19 @@ export function useSaveStatus(): QueueSnapshot {
   return useSyncExternalStore(queue.subscribe, queue.getSnapshot);
 }
 
-export function AppProvider({ children, queue: given }: { children: ReactNode; queue?: WriteQueue }) {
+export function AppProvider({
+  children,
+  queue: given,
+  isAdmin = true,
+}: {
+  children: ReactNode;
+  queue?: WriteQueue;
+  /** The team budget is an admin view; members never request it. */
+  isAdmin?: boolean;
+}) {
   const queue = useMemo(() => given ?? new WriteQueue(), [given]);
   const me = useResource((signal) => meApi.get({ signal }), []);
-  const budget = useResource((signal) => settingsApi.budget({ signal }), []);
+  const budget = useResource(isAdmin ? (signal) => settingsApi.budget({ signal }) : null, [isAdmin]);
   const [openProject, setOpenProject] = useState<OpenProject | null>(null);
 
   // Unsaved writes must never be lost silently: warn before closing the tab or leaving in-app.

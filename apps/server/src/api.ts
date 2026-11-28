@@ -1,6 +1,8 @@
 import type { ModelGateway } from '@gcu/core';
 import type { Db } from '@gcu/db';
 import type { FastifyInstance } from 'fastify';
+import { installAuth } from './auth/hook.js';
+import { authRoutes, type AuthLimits } from './auth/routes.js';
 import { INTERACTIVE_DEADLINE_MS, runWithSignal } from './call-scope.js';
 import type { EventHub } from './events/bus.js';
 import type { ExportService } from './export/service.js';
@@ -13,6 +15,7 @@ import type { ProjectService } from './projects/service.js';
 import { settingsRoutes } from './settings/routes.js';
 import type { ObjectStorage } from './storage/s3.js';
 import { uploadRoutes } from './uploads/routes.js';
+import { userRoutes } from './users/routes.js';
 
 export interface ApiDeps {
   db: Db;
@@ -26,6 +29,8 @@ export interface ApiDeps {
   hub: EventHub | null;
   storage: ObjectStorage | null;
   resolveHost?: (host: string) => Promise<string[]>;
+  /** Sign-in and sign-up rate limits; tests pass their own. */
+  authLimits?: AuthLimits;
 }
 
 /**
@@ -46,11 +51,17 @@ export function installRequestDeadline(app: FastifyInstance): void {
   });
 }
 
-/** Every /v1 route. Idempotency hooks sit on this scope, so they apply to all of them. */
+/**
+ * Every /v1 route. The auth, idempotency and deadline hooks sit on this scope, so they apply to all of them;
+ * auth runs first, so nothing else runs for a request that is not signed in.
+ */
 export function apiRoutes(deps: ApiDeps) {
   return async function register(app: FastifyInstance): Promise<void> {
+    installAuth(app, deps.db);
     installIdempotency(app, deps.db);
     installRequestDeadline(app);
+    await app.register(authRoutes(deps.db, deps.authLimits));
+    await app.register(userRoutes(deps.db));
     await app.register(settingsRoutes(deps));
     await app.register(projectRoutes(deps.projects, deps.plans, deps.exports, deps.queue, deps.hub));
     await app.register(uploadRoutes(deps.db, deps.storage, deps.gateway));

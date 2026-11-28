@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { GatewayError, ModelGateway, ZERO_USAGE, type AdapterRequest, type ProviderAdapter } from '@gcu/core';
-import { createDb, DEFAULT_TENANT_ID, Prisma, seedDatabase, type Db } from '@gcu/db';
+import { createDb, DEFAULT_OWNER_ID, DEFAULT_TENANT_ID, Prisma, seedDatabase, type Db } from '@gcu/db';
 import type {
   AcceptEditResponse,
   AnswerResponse,
@@ -17,6 +17,7 @@ import { encryptSecret, keyLast4 } from '@gcu/shared/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { apiRoutes } from '../api.js';
 import { buildApp } from '../app.js';
+import { signInInjects } from '../test/auth.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
 import type { JobQueue, ProjectJob, QueueName } from '../jobs/queue.js';
 import { createLogger } from '../logger.js';
@@ -323,6 +324,7 @@ describe.skipIf(!url)('projects API (database)', () => {
       }),
     });
     await seedDatabase(db);
+    await signInInjects(app, db);
     await db.providerConnection.deleteMany({ where: { tenantId: DEFAULT_TENANT_ID } });
     await db.providerConnection.create({
       data: {
@@ -737,6 +739,11 @@ describe.skipIf(!url)('projects API (database)', () => {
 
     const locked = await post<ProjectView>(`/v1/projects/${id}/plan/approve`, { decision: 'approve', version: 4 });
     expect(locked.body.stage).toBe('LOCKED');
+    // The dashboard counts the plan's scenes and shots, not the story's.
+    const listed = (
+      await get<{ projects: ProjectView[]; totals: { shotsPlanned: number } }>('/v1/projects')
+    ).projects.find((p) => p.id === id)!;
+    expect(listed).toMatchObject({ sceneCount: 3, shotCount: plan.stats.shots });
     const renderJob = queue.take('project.render.v2');
     expect(renderJob.target).toBe('4');
     plan = await get<PlanView>(`/v1/projects/${id}/plan`);
@@ -821,7 +828,7 @@ describe.skipIf(!url)('projects API (database)', () => {
     const headers = { 'idempotency-key': 'abandoned-key-0001' };
     const first = await app.inject({ method: 'POST', url: '/v1/projects', payload: body, headers });
     expect(first.statusCode).toBe(201);
-    const where = { tenantId_key: { tenantId: DEFAULT_TENANT_ID, key: 'abandoned-key-0001' } };
+    const where = { tenantId_key: { tenantId: DEFAULT_TENANT_ID, key: `${DEFAULT_OWNER_ID}:abandoned-key-0001` } };
 
     // Still running (the process may be working on it): the retry is asked to wait, as a transient 409.
     await db.idempotencyKey.update({
@@ -844,6 +851,7 @@ describe.skipIf(!url)('projects API (database)', () => {
     const upload = await db.upload.create({
       data: {
         tenantId: DEFAULT_TENANT_ID,
+        createdBy: DEFAULT_OWNER_ID,
         kind: 'pdf',
         fileName: 'story.pdf',
         sizeBytes: 10,
@@ -861,6 +869,30 @@ describe.skipIf(!url)('projects API (database)', () => {
       ],
     });
     expect(res.status).toBe(201);
+  });
+
+  it('deletes a project: gone from the list and every endpoint, audited, and its jobs stop', async () => {
+    const created = await post<ProjectView>('/v1/projects', {
+      entryPath: 'idea',
+      inputs: [{ kind: 'idea', text: 'A lantern festival.' }],
+    });
+    const id = created.body.id;
+    const job = queue.take('project.ingest.v2');
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/v1/projects/${id}`,
+      headers: { 'idempotency-key': 'delete-lantern-0001' },
+    });
+    expect(del.statusCode).toBe(204);
+    expect((await app.inject({ method: 'GET', url: `/v1/projects/${id}` })).statusCode).toBe(404);
+    expect((await get<{ projects: ProjectView[] }>('/v1/projects')).projects.some((p) => p.id === id)).toBe(false);
+    expect(await db.auditLog.count({ where: { action: 'project.delete', target: `project:${id}` } })).toBe(1);
+    // A job queued before the delete finds the project gone and does nothing (no model call is made).
+    calls.length = 0;
+    await service.ingest(job);
+    expect(calls).toEqual([]);
+    // Deleting again is a 404, not an error.
+    expect((await app.inject({ method: 'DELETE', url: `/v1/projects/${id}` })).statusCode).toBe(404);
   });
 
   it('lists projects and validates requests', async () => {

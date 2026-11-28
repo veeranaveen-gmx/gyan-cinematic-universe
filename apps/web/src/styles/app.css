@@ -880,6 +880,39 @@ a {
   transform: translateY(-2px);
   box-shadow: var(--shadow-lg);
 }
+/* Delete sits over the card's corner: shown on hover or keyboard focus, always on touch screens. */
+.proj-wrap {
+  position: relative;
+  display: flex;
+}
+.proj-wrap > .proj {
+  flex: 1;
+}
+.proj-delete {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink-2);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.proj-wrap:hover .proj-delete,
+.proj-wrap:focus-within .proj-delete {
+  opacity: 1;
+}
+.proj-delete:hover,
+.proj-delete:focus-visible {
+  color: var(--bad);
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+@media (hover: none) {
+  .proj-delete {
+    opacity: 1;
+  }
+}
 .poster {
   height: 132px;
   position: relative;
@@ -3614,4 +3647,112 @@ ins {
 .gate.pending {
   background: var(--surface-2);
   color: var(--ink-3);
+}
+
+/* ---------- Sign in, sign up, waiting for approval ---------- */
+.auth-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--bg);
+}
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px;
+}
+.auth-card h1 {
+  font-size: 22px;
+  margin: 20px 0 4px;
+}
+.auth-card .muted {
+  font-size: 13.5px;
+}
+.auth-brand {
+  padding: 0;
+  border: 0;
+}
+.auth-foot {
+  margin-top: 18px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  text-align: center;
+}
+.auth-card .btn-lg {
+  width: 100%;
+  justify-content: center;
+}
+@media (max-width: 480px) {
+  .auth-card {
+    padding: 22px 18px;
+  }
+}
+.restricted-banner {
+  margin-bottom: 16px;
+}
+
+/* ---------- Dashboard: whose project ---------- */
+.proj-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-top: 4px;
+}
+
+/* ---------- Manage users ---------- */
+.users-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.users-toolbar .seg {
+  flex-wrap: wrap;
+}
+.users-search {
+  max-width: 280px;
+}
+.seg-count {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.user-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 200px;
+}
+.user-cell b,
+.user-cell span {
+  display: block;
+}
+.user-cell span {
+  font-size: 12.5px;
+}
+.avatar.sm {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+  flex: none;
+}
+.users-table .select {
+  width: auto;
+  min-width: 110px;
+}
+.users-actions {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .users-search {
+    max-width: none;
+    width: 100%;
+  }
 }

@@ -36,15 +36,19 @@ export function installIdempotency(app: FastifyInstance, db: Db): void {
   {
     app.addHook('preHandler', async (request, reply) => {
       if (request.method === 'GET' || request.method === 'HEAD') return;
-      const key = request.headers['idempotency-key'];
-      if (typeof key !== 'string') return;
-      if (!KEY_PATTERN.test(key)) {
+      const header = request.headers['idempotency-key'];
+      if (typeof header !== 'string') return;
+      if (!KEY_PATTERN.test(header)) {
         return reply
           .status(400)
           .type('application/problem+json')
           .send(problem(400, 'invalid_idempotency_key', 'Idempotency-Key must be 8–128 letters, digits, - or _'));
       }
-      const { tenantId } = actorFor(request);
+      // Sign-in and sign-up run without a session and set cookies, which a stored response would not replay.
+      if (!request.actor) return;
+      const { tenantId, userId } = actorFor(request);
+      // Keys are per user: one person's key can never return another person's stored response.
+      const key = `${userId}:${header}`;
       const hash = requestHash(request);
       // ON CONFLICT DO NOTHING: a repeated key is an expected path, not an error to log.
       const inserted = await db.idempotencyKey.createMany({

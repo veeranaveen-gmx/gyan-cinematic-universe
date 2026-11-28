@@ -62,7 +62,7 @@ import {
   type UpdateProjectRequest,
 } from '@gcu/shared';
 import type { z } from 'zod';
-import type { Actor } from '../actor.js';
+import { projectScope, type Actor } from '../actor.js';
 import { currentSignal, runWithSignal } from '../call-scope.js';
 import { publish } from '../events/bus.js';
 import { JOB_RETRY_LIMIT, QUEUES, type JobQueue, type ProjectJob } from '../jobs/queue.js';
@@ -249,7 +249,7 @@ export class ProjectService {
   }
 
   async #project(actor: Actor, id: string): Promise<ProjectRow> {
-    const row = await this.d.db.project.findFirst({ where: { id, tenantId: actor.tenantId, deletedAt: null } });
+    const row = await this.d.db.project.findFirst({ where: { id, ...projectScope(actor), deletedAt: null } });
     if (!row) throw new HttpProblem(404, 'not_found', 'Project not found');
     return row;
   }
@@ -348,7 +348,7 @@ export class ProjectService {
 
   async list(actor: Actor): Promise<ProjectListResponse> {
     const rows = await this.d.db.project.findMany({
-      where: { tenantId: actor.tenantId, deletedAt: null },
+      where: { ...projectScope(actor), deletedAt: null },
       orderBy: { updatedAt: 'desc' },
       take: 200,
     });
@@ -382,7 +382,9 @@ export class ProjectService {
     // The same file attached twice is one upload.
     const uploadIds = [...new Set(req.inputs.flatMap((i) => (i.kind === 'upload' ? [i.uploadId] : [])))];
     const uploads = uploadIds.length
-      ? await db.upload.findMany({ where: { id: { in: uploadIds }, tenantId: actor.tenantId } })
+      ? await db.upload.findMany({
+          where: { id: { in: uploadIds }, tenantId: actor.tenantId, createdBy: actor.userId },
+        })
       : [];
     for (const id of uploadIds) {
       const u = uploads.find((x) => x.id === id);
@@ -470,9 +472,26 @@ export class ProjectService {
     return projectView(this.d.db, row);
   }
 
+  /**
+   * Deletes a project for the workspace (a soft delete: data stays recoverable for the retention period and is
+   * audited). Background jobs for it stop at their next step, because every job skips deleted projects.
+   */
   async remove(actor: Actor, id: string): Promise<void> {
     const project = await this.#project(actor, id);
-    await this.d.db.project.update({ where: { id: project.id }, data: { deletedAt: new Date() } });
+    await this.d.db.$transaction(async (tx) => {
+      await lockProject(tx, project.id);
+      await tx.project.update({ where: { id: project.id }, data: { deletedAt: new Date(), activity: null } });
+      await tx.auditLog.create({
+        data: {
+          tenantId: project.tenantId,
+          actorId: actor.userId,
+          action: 'project.delete',
+          target: `project:${project.id}`,
+          diff: { title: project.title, stage: project.stage },
+        },
+      });
+      await publish(tx, project.id, 'project.deleted', {});
+    }, TX_OPTIONS);
   }
 
   /** Re-queues the step that failed after its automatic retries. */

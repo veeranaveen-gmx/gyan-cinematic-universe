@@ -11,7 +11,9 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "admin:set": "node ../../scripts/with-env.mjs tsx src/bin/set-admin.ts",
+    "admin:set:dist": "node dist/bin/set-admin.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1168.0",

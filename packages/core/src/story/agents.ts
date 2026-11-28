@@ -27,7 +27,7 @@ export interface StoryDoc {
   summary: string;
 }
 
-const SHARED_RULES = `You work inside Shot Planner, a tool that turns a creator's story into a shot-by-shot plan for an animated or live-action short film.
+const SHARED_RULES = `You work inside GMX Cinematic Universe, a tool that turns a creator's story into a shot-by-shot plan for an animated or live-action short film.
 - Write in the requested language, in plain, warm, concrete prose for a general audience.
 - Keep the creator in charge: suggest, never lecture. Questions are short and answerable in one tap.
 - Never invent facts about the creator. Use only what the story, the idea and their answers say.`;
@@ -35,9 +35,9 @@ const SHARED_RULES = `You work inside Shot Planner, a tool that turns a creator'
 // ---------- Draft ----------
 
 const DraftOutput = z.object({
-  title: NonEmpty.max(120),
-  logline: NonEmpty.max(300),
-  summary: NonEmpty.max(1500),
+  title: NonEmpty.max(200),
+  logline: NonEmpty.max(1000),
+  summary: NonEmpty.max(4000),
   scenes: z
     .array(z.object({ title: NonEmpty.max(80), paragraphs: z.array(NonEmpty).min(1).max(14) }))
     .min(1)
@@ -46,8 +46,8 @@ const DraftOutput = z.object({
     .array(
       z.object({
         slotKey: Slug.max(40),
-        topic: NonEmpty.max(40),
-        hint: NonEmpty.max(200),
+        topic: NonEmpty.max(200),
+        hint: NonEmpty.max(1000),
         sceneNo: z.number().int().min(1),
         paragraphNos: z.array(z.number().int().min(1)).max(6),
       }),
@@ -194,7 +194,7 @@ export async function nextTurn(gateway: ModelGateway, ctx: CallContext, input: T
 
 const ApplyOutput = z.object({
   changes: z.array(z.object({ paraId: ParaId, text: NonEmpty })).max(30),
-  summary: NonEmpty.max(1500),
+  summary: NonEmpty.max(4000),
 });
 
 export interface ApplyInput {
@@ -246,7 +246,7 @@ export async function applyToStory(gateway: ModelGateway, ctx: CallContext, inpu
 
 const EditOutput = z.object({
   text: NonEmpty.max(6000),
-  answers: z.array(z.object({ slotKey: Slug, value: NonEmpty.max(300) })).max(6),
+  answers: z.array(z.object({ slotKey: Slug, value: NonEmpty.max(1000) })).max(6),
 });
 
 export interface EditInput {
@@ -307,8 +307,8 @@ export async function proposeEdit(gateway: ModelGateway, ctx: CallContext, input
 // ---------- Extraction ----------
 
 const ExtractOutput = z.object({
-  logline: NonEmpty.max(300),
-  summary: NonEmpty.max(1500),
+  logline: NonEmpty.max(1000),
+  summary: NonEmpty.max(4000),
   characters: z.array(Character).min(1).max(30),
   locations: z.array(Location).min(1).max(30),
   lines: z.array(z.object({ speakerId: Slug, paraId: ParaId, text: NonEmpty })).max(400),
@@ -405,7 +405,7 @@ export async function extractStory(
 
 // ---------- Running summary ----------
 
-const SummaryOutput = z.object({ summary: NonEmpty.max(1500) });
+const SummaryOutput = z.object({ summary: NonEmpty.max(4000) });
 
 const SUMMARY_SYSTEM = `${SHARED_RULES}
 

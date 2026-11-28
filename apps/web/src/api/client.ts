@@ -40,6 +40,17 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * Problems that mean the session ended or changed underneath the page (signed out elsewhere, expired, blocked,
+ * still waiting for approval). The session state listens and shows the sign-in or waiting page.
+ */
+const SESSION_CODES = new Set(['unauthenticated', 'account_pending', 'account_blocked']);
+const sessionListeners = new Set<() => void>();
+export function onSessionLost(fn: () => void): () => void {
+  sessionListeners.add(fn);
+  return () => sessionListeners.delete(fn);
+}
+
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
 }
@@ -103,7 +114,11 @@ export function createClient(overrides: Partial<ClientConfig> = {}) {
       // An HTML or text error page from a proxy: read and drop it, then report by status alone.
       await res.text().catch(() => undefined);
     }
-    if (!res.ok) throw problemFromBody(res.status, body);
+    if (!res.ok) {
+      const problem = problemFromBody(res.status, body);
+      if (SESSION_CODES.has(problem.code) && !path.startsWith('/v1/auth/')) sessionListeners.forEach((l) => l());
+      throw problem;
+    }
     if (body === undefined && res.status !== 200 && res.status !== 201) return undefined as T;
     if (body === undefined) throw new ApiError({ status: 502, code: 'bad_response', title: fallbackTitle(502) });
     return body as T;

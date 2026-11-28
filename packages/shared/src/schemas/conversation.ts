@@ -48,14 +48,14 @@ export const ModelTurnOutput = z.object({
   newSlot: z
     .object({
       slotKey: Slug.max(40),
-      topic: NonEmpty.max(80),
-      label: NonEmpty.max(60),
-      hint: NonEmpty.max(300),
+      topic: NonEmpty.max(200),
+      label: NonEmpty.max(120),
+      hint: NonEmpty.max(1000),
       sceneNos: z.array(z.number().int().min(1)).max(8),
     })
     .nullable(),
   /** The agent's own closing message, when it finishes (`done`). */
-  closing: z.string().max(600).nullable(),
+  closing: z.string().max(2000).nullable(),
   done: z.boolean(),
 });
 export type ModelTurnOutput = z.infer<typeof ModelTurnOutput>;

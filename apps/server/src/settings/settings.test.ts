@@ -2,6 +2,7 @@ import { GatewayError, ModelGateway, ZERO_USAGE, type DiscoveredModel, type Prov
 import { createDb, DEFAULT_TENANT_ID, seedDatabase, type Db } from '@gcu/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { buildApp } from '../app.js';
+import { signInInjects, withAuth } from '../test/auth.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
 import { ensureUsagePartitions, deleteExpiredIdempotencyKeys } from '../jobs/maintenance.js';
 import { createLogger } from '../logger.js';
@@ -59,8 +60,13 @@ describe.skipIf(!url)('settings API (database)', () => {
     app = await buildApp({
       logger,
       health: { checkDatabase: async () => {} },
-      routes: settingsRoutes({ db, appSecret, gateway, store, resolveHost: () => Promise.resolve(['10.0.0.5']) }),
+      routes: withAuth(
+        db,
+        settingsRoutes({ db, appSecret, gateway, store, resolveHost: () => Promise.resolve(['10.0.0.5']) }),
+      ),
     });
+    await seedDatabase(db);
+    await signInInjects(app, db);
   });
 
   afterAll(async () => {

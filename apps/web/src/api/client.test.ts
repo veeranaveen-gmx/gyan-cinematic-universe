@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createClient } from './client';
+import { createClient, onSessionLost } from './client';
 import { ApiError, describeError } from './problem';
 
 function json(status: number, body: unknown, type = 'application/json') {
@@ -154,5 +154,20 @@ describe('ApiError classification', () => {
     const stale = new ApiError({ status: 409, code: 'stale_turn', title: 'This question was already answered' });
     expect(stale.transient).toBe(false);
     expect(stale.conflict).toBe(true);
+  });
+
+  it('tells the session state when a call finds the session gone, but not for the sign-in calls themselves', async () => {
+    const lost = vi.fn();
+    const off = onSessionLost(lost);
+    const { api } = setup([
+      json(401, { status: 401, code: 'unauthenticated', title: 'Sign in to continue' }, 'application/problem+json'),
+      json(401, { status: 401, code: 'invalid_credentials', title: 'No' }, 'application/problem+json'),
+      json(401, { status: 401, code: 'unauthenticated', title: 'Sign in' }, 'application/problem+json'),
+    ]);
+    await expect(api.request('/v1/projects')).rejects.toBeInstanceOf(ApiError);
+    await expect(api.request('/v1/auth/login', { method: 'POST', body: {} })).rejects.toBeInstanceOf(ApiError);
+    await expect(api.request('/v1/auth/session')).rejects.toBeInstanceOf(ApiError);
+    expect(lost).toHaveBeenCalledTimes(1);
+    off();
   });
 });

@@ -52,6 +52,7 @@ export function uploadRoutes(db: Db, storage: ObjectStorage | null, gateway: Mod
       const row = await db.upload.create({
         data: {
           tenantId: actor.tenantId,
+          createdBy: actor.userId,
           kind: req.kind,
           fileName: req.fileName,
           sizeBytes: req.sizeBytes,
@@ -69,7 +70,8 @@ export function uploadRoutes(db: Db, storage: ObjectStorage | null, gateway: Mod
 
     app.get('/v1/uploads/:id', async (request) => {
       const { id } = parseBody(IdParam, request.params);
-      const row = await db.upload.findFirst({ where: { id, tenantId: actorFor(request).tenantId } });
+      const actor = actorFor(request);
+      const row = await db.upload.findFirst({ where: { id, tenantId: actor.tenantId, createdBy: actor.userId } });
       if (!row) throw new HttpProblem(404, 'not_found', 'Upload not found');
       return view(row);
     });
@@ -79,7 +81,7 @@ export function uploadRoutes(db: Db, storage: ObjectStorage | null, gateway: Mod
       const actor = actorFor(request);
       const s3 = requireStorage(storage);
       const { id } = parseBody(IdParam, request.params);
-      const row = await db.upload.findFirst({ where: { id, tenantId: actor.tenantId } });
+      const row = await db.upload.findFirst({ where: { id, tenantId: actor.tenantId, createdBy: actor.userId } });
       if (!row) throw new HttpProblem(404, 'not_found', 'Upload not found');
       if (row.status !== 'pending') return view(row);
 

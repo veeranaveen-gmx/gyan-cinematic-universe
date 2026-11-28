@@ -1,13 +1,16 @@
 import { initials, money, moneyShort } from '../lib/format';
 import { navigate, paths, type Route } from '../router';
 import { useApp } from '../state/AppContext';
+import { useSession } from '../state/session';
 import { useTheme } from '../state/theme';
 import { Icon } from './Icon';
 
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', editor: 'Editor', viewer: 'Viewer' } as const;
 
 export function Sidebar({ route, open, onClose }: { route: Route; open: boolean; onClose: () => void }) {
-  const { me, budget, openProject } = useApp();
+  const { me, budget, openProject, queue } = useApp();
+  const session = useSession();
+  const isAdmin = session.user?.isAdmin ?? false;
   const { theme, toggle } = useTheme();
   const go = (path: string) => {
     onClose();
@@ -28,8 +31,8 @@ export function Sidebar({ route, open, onClose }: { route: Route; open: boolean;
           <Icon name="film" size={18} />
         </div>
         <div>
-          <b>Shot Planner</b>
-          <span>Cinematic Universe</span>
+          <b>GMX Cinematic Universe</b>
+          <span>Story &amp; shot planner</span>
         </div>
       </div>
       <button
@@ -41,6 +44,17 @@ export function Sidebar({ route, open, onClose }: { route: Route; open: boolean;
         <Icon name="folder" />
         Projects
       </button>
+      {isAdmin && (
+        <button
+          type="button"
+          className={`nav-item${route.name === 'users' ? ' active' : ''}`}
+          aria-current={route.name === 'users' ? 'page' : undefined}
+          onClick={() => go(paths.users())}
+        >
+          <Icon name="users" />
+          Manage users
+        </button>
+      )}
       <div className="side-foot">
         <div className="stack gap-4">
           <button type="button" className="nav-item" aria-label="Switch colour theme" onClick={toggle}>
@@ -56,30 +70,32 @@ export function Sidebar({ route, open, onClose }: { route: Route; open: boolean;
             <Icon name="gear" />
             Settings
           </button>
-          <button
-            type="button"
-            className="budget"
-            aria-label={
-              spent != null && limit != null
-                ? `Team budget: ${money(spent)} of ${moneyShort(limit)} used. Open budget settings`
-                : 'Team budget. Open budget settings'
-            }
-            onClick={() => go(paths.settings('budget'))}
-          >
-            <div className="row">
-              <span>Team budget</span>
-              <b style={{ color: 'var(--ink)' }}>{budgetText}</b>
-            </div>
-            <div className="meter">
-              <i style={{ width: `${share}%` }} />
-            </div>
-            {openProject && (
+          {isAdmin && (
+            <button
+              type="button"
+              className="budget"
+              aria-label={
+                spent != null && limit != null
+                  ? `Team budget: ${money(spent)} of ${moneyShort(limit)} used. Open budget settings`
+                  : 'Team budget. Open budget settings'
+              }
+              onClick={() => go(paths.settings('budget'))}
+            >
               <div className="row">
-                <span>This project</span>
-                <span>{money(openProject.costUsd ?? 0, 3)}</span>
+                <span>Team budget</span>
+                <b style={{ color: 'var(--ink)' }}>{budgetText}</b>
               </div>
-            )}
-          </button>
+              <div className="meter">
+                <i style={{ width: `${share}%` }} />
+              </div>
+              {openProject && (
+                <div className="row">
+                  <span>This project</span>
+                  <span>{money(openProject.costUsd ?? 0, 3)}</span>
+                </div>
+              )}
+            </button>
+          )}
         </div>
         <button type="button" className="user" aria-label="Your profile" onClick={() => go(paths.settings('profile'))}>
           <div className="avatar" style={user ? { background: user.avatarColor } : undefined}>
@@ -87,8 +103,24 @@ export function Sidebar({ route, open, onClose }: { route: Route; open: boolean;
           </div>
           <div>
             <b>{user?.displayName ?? (me.error ? 'Profile unavailable' : 'Loading…')}</b>
-            <span>{user ? `${ROLE_LABEL[user.role] ?? user.role} · ${user.workspace.name}` : ''}</span>
+            <span>
+              {user
+                ? `${ROLE_LABEL[user.role] ?? user.role}${session.user?.status === 'restricted' ? ' · read-only' : ''} · ${user.workspace.name}`
+                : ''}
+            </span>
           </div>
+        </button>
+        <button
+          type="button"
+          className="nav-item"
+          onClick={() => {
+            if (queue.hasPending() && !window.confirm('Some changes are still saving. Sign out anyway?')) return;
+            onClose();
+            void session.signOut();
+          }}
+        >
+          <Icon name="logout" />
+          Sign out
         </button>
       </div>
     </aside>

@@ -254,11 +254,28 @@ export function storyView(row: StoryRow, latestVersion: number): StoryView {
 
 // ---------- Projects ----------
 
-function summary(row: ProjectRow, story: StoryRow | null, costUsd: number): ProjectSummary {
+type PlanCounts = { scenes: number; shots: number };
+
+/** Display names of the projects' owners, one query for the page. */
+async function ownerNames(db: Tx, rows: ProjectRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.map((r) => r.ownerId))];
+  if (ids.length === 0) return new Map();
+  const users = await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true } });
+  return new Map(users.map((u) => [u.id, u.displayName]));
+}
+
+function summary(
+  row: ProjectRow,
+  story: StoryRow | null,
+  costUsd: number,
+  plan: PlanCounts | null,
+  ownerName: string | undefined,
+): ProjectSummary {
   const config = projectConfig(row);
   return {
     id: row.id,
     title: row.title,
+    owner: { id: row.ownerId, name: ownerName ?? 'Unknown' },
     logline: row.logline ?? (story ? storyContent(story).logline || null : null),
     stage: row.stage,
     entryPath: row.entryPath,
@@ -266,9 +283,9 @@ function summary(row: ProjectRow, story: StoryRow | null, costUsd: number): Proj
     format: config.format,
     activity: (row.activity as ProjectSummary['activity']) ?? null,
     storyVersion: story?.version ?? null,
-    sceneCount: story ? storyContent(story).scenes.length : null,
-    // Shots exist from Phase 5 (the breakdown); until then there are none to count.
-    shotCount: null,
+    // Once a plan exists its scenes and shots are what the creator works with; before that, the story's scenes.
+    sceneCount: plan?.scenes ?? (story ? storyContent(story).scenes.length : null),
+    shotCount: plan && plan.shots > 0 ? plan.shots : null,
     costUsd,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -328,16 +345,42 @@ export async function latestStories(db: Tx, projectIds: string[]): Promise<Map<s
   );
 }
 
+/** Scenes and written shots of each project's latest plan version, counted in one query for the whole page. */
+export async function planCounts(db: Tx, projectIds: string[]): Promise<Map<string, PlanCounts>> {
+  if (projectIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<Array<{ project_id: string; scenes: number; shots: number }>>`
+    WITH latest AS (
+      SELECT DISTINCT ON (project_id) project_id, scene_versions
+      FROM plans WHERE project_id = ANY(${projectIds}::uuid[])
+      ORDER BY project_id, version DESC)
+    SELECT l.project_id, count(*)::int AS scenes,
+           coalesce(sum(jsonb_array_length(s.content -> 'scene' -> 'shots')), 0)::int AS shots
+    FROM latest l
+    CROSS JOIN LATERAL jsonb_array_elements(l.scene_versions) v
+    JOIN scenes s ON s.project_id = l.project_id AND s.scene_no = (v ->> 'sceneNo')::int AND s.version = (v ->> 'version')::int
+    GROUP BY l.project_id`;
+  return new Map(rows.map((r) => [r.project_id, { scenes: r.scenes, shots: r.shots }]));
+}
+
 export async function projectSummaries(db: Tx, tenantId: string, rows: ProjectRow[]): Promise<ProjectSummary[]> {
   const ids = rows.map((r) => r.id);
-  const [stories, costs] = await Promise.all([latestStories(db, ids), projectCosts(db, tenantId, ids)]);
-  return rows.map((r) => summary(r, stories.get(r.id) ?? null, costs.get(r.id) ?? 0));
+  const [stories, costs, plans, owners] = await Promise.all([
+    latestStories(db, ids),
+    projectCosts(db, tenantId, ids),
+    planCounts(db, ids),
+    ownerNames(db, rows),
+  ]);
+  return rows.map((r) =>
+    summary(r, stories.get(r.id) ?? null, costs.get(r.id) ?? 0, plans.get(r.id) ?? null, owners.get(r.ownerId)),
+  );
 }
 
 export async function projectView(db: Tx, row: ProjectRow): Promise<ProjectView> {
-  const [story, costs, approved] = await Promise.all([
+  const [story, costs, plans, owners, approved] = await Promise.all([
     latestStory(db, row.id),
     projectCosts(db, row.tenantId, [row.id]),
+    planCounts(db, [row.id]),
+    ownerNames(db, [row]),
     db.storyVersion.findFirst({
       where: { projectId: row.id, approvedAt: { not: null } },
       orderBy: { version: 'desc' },
@@ -347,7 +390,7 @@ export async function projectView(db: Tx, row: ProjectRow): Promise<ProjectView>
   const config = projectConfig(row);
   const problem = row.problem as { code: string; message: string; at: string } | null;
   return {
-    ...summary(row, story, costs.get(row.id) ?? 0),
+    ...summary(row, story, costs.get(row.id) ?? 0, plans.get(row.id) ?? null, owners.get(row.ownerId)),
     approvedStoryVersion: approved?.version ?? null,
     problem: problem ?? null,
     config: {

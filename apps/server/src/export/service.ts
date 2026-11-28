@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma, type Db } from '@gcu/db';
 import type { DocumentView, PlanView, ProjectView, UsageReport } from '@gcu/shared';
 import { getDocumentProxy } from 'unpdf';
-import type { Actor } from '../actor.js';
+import { projectScope, type Actor } from '../actor.js';
 import { publish } from '../events/bus.js';
 import { QUEUES, type JobQueue, type ProjectJob } from '../jobs/queue.js';
 import type { Logger } from '../logger.js';
@@ -45,7 +45,7 @@ export class ExportService {
   constructor(private readonly d: ExportDeps) {}
 
   async #project(actor: Actor, id: string): Promise<ProjectRow> {
-    const row = await this.d.db.project.findFirst({ where: { id, tenantId: actor.tenantId, deletedAt: null } });
+    const row = await this.d.db.project.findFirst({ where: { id, ...projectScope(actor), deletedAt: null } });
     if (!row) throw new HttpProblem(404, 'not_found', 'Project not found');
     return row;
   }

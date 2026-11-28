@@ -48,19 +48,19 @@ function evidenceText(ctx: IntentContext): string {
 
 const DeriveOutput = z.object({
   knownFacts: z
-    .array(z.object({ label: NonEmpty.max(40), value: NonEmpty.max(240), source: KnownFactSourceKind }))
+    .array(z.object({ label: NonEmpty.max(120), value: NonEmpty.max(1000), source: KnownFactSourceKind }))
     .max(8),
-  intentParagraphs: z.array(NonEmpty.max(700)).min(1).max(3),
+  intentParagraphs: z.array(NonEmpty.max(3000)).min(1).max(3),
   slots: z
     .array(
       z.object({
         slotKey: Slug.max(40),
-        label: NonEmpty.max(40),
-        topic: NonEmpty.max(60),
-        hint: NonEmpty.max(240),
+        label: NonEmpty.max(120),
+        topic: NonEmpty.max(200),
+        hint: NonEmpty.max(1000),
         sceneNos: z.array(z.number().int().min(1)).max(8),
         paraIds: z.array(ParaId).max(8),
-        initialValue: z.string().max(240).nullable(),
+        initialValue: z.string().max(1000).nullable(),
       }),
     )
     .max(10),
@@ -140,12 +140,12 @@ const IssuesOutput = z.object({
     .array(
       z.object({
         kind: IssueFlag,
-        topic: NonEmpty.max(60),
-        label: NonEmpty.max(40),
-        problem: NonEmpty.max(300),
-        quote: z.string().max(300).nullable(),
+        topic: NonEmpty.max(200),
+        label: NonEmpty.max(120),
+        problem: NonEmpty.max(1500),
+        quote: z.string().max(2000).nullable(),
         paraId: ParaId.nullable(),
-        proposal: NonEmpty.max(400),
+        proposal: NonEmpty.max(1500),
       }),
     )
     .max(5),
@@ -191,7 +191,7 @@ export async function flagIssues(
 
 // ---------- Front-page intent ----------
 
-const IntentSummaryOutput = z.object({ intentParagraphs: z.array(NonEmpty.max(700)).min(2).max(4) });
+const IntentSummaryOutput = z.object({ intentParagraphs: z.array(NonEmpty.max(3000)).min(2).max(4) });
 
 export interface IntentSummaryInput {
   story: StoryDoc;

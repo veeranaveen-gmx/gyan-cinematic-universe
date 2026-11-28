@@ -26,7 +26,7 @@ In practice this means:
 - Every write is idempotent.
 - Moving to managed services later is a configuration change, not a rewrite.
 
-**Known gap (decided 27 Nov 2026): no sign-in yet.** Everyone shares one workspace, and anyone with the URL can use the app and the AI keys saved in Settings, so keep the URL private (the VM firewall can allow-list IPs). Every row still carries `tenant_id`, and every request resolves its workspace and user through one function. Adding sign-in later changes that function, not the data.
+**Sign-in (added 28 Nov 2026): email and password, no SSO.** People sign up, then wait until an admin approves them. Members see only their own projects; owners and admins see every project and get **Manage users**, where they approve sign-ups, make an account read-only, or block it. Details are in section 8a. Every row still carries `tenant_id`, and every request resolves its workspace and user through one function (`actorFor`).
 
 ---
 
@@ -427,7 +427,7 @@ Org owners and admins configure models in **Settings** inside `apps/web` (see th
 - **Profile** (the first tab, open to every user; the other tabs are for owners and admins and show a lock):
   - editable: full name, job title, avatar colour and time zone (used for times in the usage log and version history);
   - workspace name, editable by owners only;
-  - read-only: email and role (shown once sign-in exists; until then the single user is the workspace owner).
+  - read-only: email and role, from the sign-in account.
   - Name and workspace can't be empty. Save and Discard are enabled only when something changed.
 - **Entry points:** Settings sits at the bottom of the sidebar, directly under the Dark mode / Light mode toggle. Below it are the team budget card (opens Settings → Budget) and the user's profile (avatar initials in the chosen colour, name, role and workspace), which opens Settings → Profile. The profile block updates as soon as the profile is saved. There is no settings button in the header.
 - **Navigation:** the sidebar holds only Projects (top), then Dark/Light mode, Settings, the budget card and the user (bottom). A project's steps (Input → Export) appear once, in the header stepper, never repeated in the sidebar.
@@ -475,7 +475,7 @@ Org owners and admins configure models in **Settings** inside `apps/web` (see th
 
 - **Indexes:** `(tenant_id, created_at)` on `projects` and `usage_events`; `(project_id, created_at)` on `usage_events`; unique `(project_id, scene_no, version)` on `scenes`; `(project_id, flow, seq)` on `conversation_turns`; `(project_id, version)` on `story_versions`.
 - **Conversation state is rebuilt from rows, not memory.** Any API or worker pod can serve the next turn. Slot state is a derived table, updated in the same transaction as the turn that changes it. A rewind marks later turns as `superseded_at` and recomputes slot state.
-- **Tenant scoping:** every repository function takes the workspace ID and filters by it. With no sign-in there is one workspace today; row-level security is added together with sign-in.
+- **Tenant scoping:** every repository function takes the workspace ID and filters by it. There is one workspace today, and sign-ups join it; within it, members are scoped to their own projects (section 8a). Row-level security in Postgres comes later.
 - **Job queue:** pg-boss creates and manages its own `pgboss` schema in the same database (the database user needs permission to create a schema once).
 - **Plan versions** reference scene versions, so an edit to one shot copies one scene, not the whole plan. Diffs between plan versions (bonus) are computed from these references.
 - **Data lifecycle:** versioned artifacts, soft delete, retention policy per plan, encrypted backups with point-in-time recovery.
@@ -493,7 +493,7 @@ Private bucket; uploads and downloads go through presigned URLs valid for 15 min
 
 ---
 
-## 8. API (`/v1`; no sign-in yet, so every request uses the one workspace and its owner)
+## 8. API (`/v1`; every route needs a signed-in session except the four sign-in routes in 8a)
 
 All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json with stable `code` values.
 
@@ -524,7 +524,7 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
 
 **Optimistic concurrency:** edit proposals and answers carry the story version and turn ID they were made against. A stale request (another tab moved on) returns `409` with the current state, so the UI can refresh instead of overwriting.
 
-**Settings API (before submission; owner and admin checks switch on with sign-in):**
+**Settings API (profile for everyone; the rest for owners and admins only):**
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -554,6 +554,46 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
 | GET | /v1/admin/usage | Tokens and cost by tenant, role and model |
 
 ---
+
+### 8a. Sign-in and Manage users
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/v1/auth/session` | Who is signed in (`{ user: null }` when nobody) |
+| POST | `/v1/auth/signup` | Create an account (status `pending`) and sign in |
+| POST | `/v1/auth/login` | Sign in; sets the session cookie |
+| POST | `/v1/auth/logout` | Revoke this session |
+| GET | `/v1/admin/users?status&q&cursor` | Owners and admins: users, 50 a page, newest first, with counts per status |
+| PATCH | `/v1/admin/users/:id` | Owners and admins: `{ status: active \| restricted \| blocked }` and/or `{ role: admin \| editor }` (role changes are owner-only) |
+
+- **Account status:**
+  - `pending`: signed up, waiting for approval. Every API call except the four sign-in routes returns 403 `account_pending`, and the browser shows a waiting page.
+  - `active`: normal use.
+  - `restricted`: read-only. Every write returns 403 `account_restricted`, and the UI hides create and delete and shows a banner.
+  - `blocked`: every session is revoked at once, and sign-in returns 403 `account_blocked`, but only after the right password.
+- **Projects:** members see and change only their own projects and uploads. Owners and admins see every project in the workspace, and the dashboard shows each project's owner.
+- **Passwords:**
+  - scrypt (N=2^15, r=8, p=1), with a random salt per password. The parameters are stored with each hash, so the cost can rise later; a stronger hash is written on the next sign-in.
+  - At least 10 characters, with a letter and a digit.
+  - An unknown email still costs a full hash, so response time does not reveal which emails have accounts.
+- **Sessions:**
+  - A 256-bit random token in an HttpOnly, SameSite=Lax cookie. Over HTTPS the cookie is `__Host-gcu_session` and Secure.
+  - Only the token's SHA-256 is stored, in `sessions`.
+  - A session ends after 7 idle days, and 30 days after sign-in at most.
+  - Any write whose Origin header names another site is refused (403 `cross_site_request`).
+- **Brute force:**
+  - Five wrong passwords in a row lock the account for 15 minutes; the lock is in the database, so it holds across instances.
+  - Each process also limits sign-in to 30 tries per IP and 10 per email every 10 minutes, and sign-up to 10 per IP an hour.
+- **Guards:** admins cannot change their own access or the owner's; only the owner can make or change admins. Every change is in the audit log (`user.approve`, `user.restrict`, `user.block`, `user.activate`, `user.role`, `user.signup`, `user.locked`).
+- **Owner account:** set once per environment, and again to reset the password. The password is read from standard input and never passed as an argument, put in `.env`, or committed:
+
+  ```bash
+  pnpm --filter @gcu/server admin:set -- --email you@example.com --name "Your Name"     # prompts for the password, hidden
+  # on the VM, from the built image:
+  node apps/server/dist/bin/set-admin.js --email you@example.com
+  ```
+
+  The first run turns the seeded placeholder owner into this account, so earlier projects stay with it.
 
 ## 9. Efficiency without quality loss
 
@@ -621,12 +661,12 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
   - The VM can be recreated from the image and `.env` alone.
 - **PDF rendering:** one Chromium per worker, at most 4 pages rendering at once.
 - **Security:**
-  - **No sign-in yet (known gap).** Keep the URL private, and allow-list IPs on the VM firewall.
+  - Email and password sign-in with admin approval (section 8a). Passwords are stored only as scrypt hashes; sessions are server-side and revocable.
   - Provider keys are encrypted with `APP_SECRET`; they are never logged or returned to the browser.
   - HTTPS through Caddy. The database connection requires TLS.
   - Uploaded text is passed to models as data, never as instructions (prompt-injection guard).
   - Uploads are size- and type-checked; personal data is kept out of logs.
-- **Multi-tenancy:** `tenant_id` on every row, with tenant-scoped repositories and tenant-prefixed S3 keys. Row-level security and per-user roles arrive with sign-in.
+- **Multi-tenancy:** `tenant_id` on every row, with tenant-scoped repositories and tenant-prefixed S3 keys. Per-user roles and project ownership are enforced in the API (section 8a); row-level security in Postgres comes later.
 - **Initial SLOs:**
   - API p95 under 200 ms (excluding model calls).
   - First story draft or first intent question in under 10 s.
@@ -654,7 +694,7 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
 - One CI-built image; nothing is installed or configured by hand.
 - No process keeps anything in memory or on local disk that another copy would need.
 - The same image and variables run unchanged on Cloud Run or more VMs.
-- **Known limits:** one VM is a single point of failure, and there's no sign-in yet. Both are acceptable for the hackathon, but neither is the production setup.
+- **Known limits:** one VM is a single point of failure, and the in-process sign-in rate limits count per instance. Both are acceptable for the hackathon, but neither is the production setup (a shared limiter such as Redis comes with several instances).
 
 **Production path (same image; configuration changes only):** web on Cloud Run (at least 3 instances, SSE timeout 3600 s), workers on Cloud Run or several VMs, Cloud SQL high availability plus a read replica on private IP, a session-mode pooler, sign-in with row-level security, and a CDN for the static web build.
 
@@ -709,7 +749,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 - Registry, resolver and adapters, in this order: OpenAI, Anthropic, Gemini, Ollama (text, structured output, and transcription where supported). Then model discovery and the capability matrix.
 - Capability guard, budget guard (Postgres counters), concurrency limits, circuit breaker, backups across providers, usage metering with `step`, `shot_id` and GPU seconds, structured logs.
 - Provider keys encrypted with `APP_SECRET` (AES-256-GCM), with a 60 s per-process cache.
-- Settings API (section 8): `/v1/me`, workspace, providers, models, roles, defaults, budget, with audit logging (owner and admin checks switch on with sign-in).
+- Settings API (section 8): `/v1/me`, workspace, providers, models, roles, defaults, budget, with audit logging and owner and admin checks.
 - Tests run against mocked providers, plus one opt-in live test per provider.
 
 *Status: done 27 Nov 2026.* Build, lint, typecheck and format pass. 107 tests pass: the gateway and adapters against mocked providers, and the Settings API against a real Postgres. The 8 live tests are opt-in (`LIVE_OPENAI_API_KEY=… pnpm --filter @gcu/core test live`; keys are passed only for that command and never saved). Implementation notes:
@@ -850,7 +890,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 - tenant scoping and idempotency.
 
 **Phase 8: After submission**
-- Sign-in (Google or email) with row-level security and per-user roles.
+- Single sign-on (Google or SAML) next to the email sign-in, and row-level security in Postgres.
 - Move to the production path (section 10): web on Cloud Run, more workers, Cloud SQL high availability with a read replica on private IP, a session-mode pooler, a CDN.
 - Whatever was deferred at the cut line.
 - `apps/admin`: platform console with global defaults, tenants and usage.
@@ -885,7 +925,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 | Questions per project | Dynamic, one per turn; caps: story chat ≤ 6 turns, intent chat ≤ 10 turns (issues included); configurable |
 | Speculative next-turn generation | Off (saves cost); can be enabled per tenant if turn latency needs it |
 | Inline edit scope | One paragraph or a selection within it; multi-paragraph edits after submission |
-| Sign-in | **Decided for now:** none. One shared workspace; keep the URL private. Sign-in (Google or email) with row-level security after submission |
+| Sign-in | **Decided 28 Nov:** email and password, with admin approval of sign-ups, read-only and blocked accounts, and Manage users for owners and admins (section 8a). No SSO for now |
 | Plan editor in v1 | Field-level form editing driven by the Zod schema |
 | Pricing model | Not decided; usage metering is in place so any model can be added later |
 

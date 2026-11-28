@@ -51,5 +51,7 @@ describe('routing', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('Shot Planner');
     expect((await app.inject({ method: 'GET', url: '/v1/projects' })).statusCode).toBe(404);
+    // A missing asset is a 404, never index.html run as a script.
+    expect((await app.inject({ method: 'GET', url: '/assets/index-old.js' })).statusCode).toBe(404);
   });
 });

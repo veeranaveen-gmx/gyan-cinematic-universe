@@ -81,7 +81,10 @@ export async function buildApp(options: AppOptions) {
 
   app.setNotFoundHandler((request, reply) => {
     // Unknown API routes are JSON errors; any other GET serves the single-page app so client routes work on reload.
-    if (request.url.startsWith('/v1/') || request.method !== 'GET' || !webRoot) {
+    // A missing file (a path with an extension, e.g. an old /assets/*.js after a deploy) is a plain 404, never
+    // index.html: the browser would otherwise try to run HTML as a script and show a blank page.
+    const path = request.url.split('?')[0]!;
+    if (request.url.startsWith('/v1/') || request.method !== 'GET' || !webRoot || /\.[A-Za-z0-9]+$/.test(path)) {
       return reply
         .status(404)
         .type('application/problem+json')

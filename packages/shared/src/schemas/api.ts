@@ -52,6 +52,8 @@ export interface ProjectProblem {
 export interface ProjectSummary {
   id: string;
   title: string;
+  /** Who created it; the admin's dashboard shows every user's projects. */
+  owner: { id: string; name: string };
   logline: string | null;
   stage: ProjectStage;
   entryPath: EntryPath;
@@ -364,6 +366,7 @@ export interface RewindResponse {
 
 export const PROJECT_EVENT_TYPES = [
   'stage.changed',
+  'project.deleted',
   'activity.changed',
   'turn.typing',
   'turn.created',
@@ -574,3 +577,88 @@ export interface UsageReport {
   /** Each shot's direct cost plus an even share of its scene's and the project's costs. */
   perShot: Array<{ shotId: string; costUsd: number }>;
 }
+
+// ---------- Accounts and sessions ----------
+
+/** pending: signed up, waiting for an admin. restricted: read-only. blocked: cannot sign in. */
+export const UserStatus = z.enum(['pending', 'active', 'restricted', 'blocked']);
+export type UserStatus = z.infer<typeof UserStatus>;
+
+export const UserRoleName = z.enum(['owner', 'admin', 'editor', 'viewer']);
+export type UserRoleName = z.infer<typeof UserRoleName>;
+
+export const PASSWORD_MIN_LENGTH = 10;
+
+/** At least 10 characters with a letter and a digit; no upper bound worth guessing at beyond 200. */
+export const Password = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH, `use at least ${PASSWORD_MIN_LENGTH} characters`)
+  .max(200, 'use at most 200 characters')
+  .refine((p) => /\p{L}/u.test(p) && /\d/.test(p), 'use at least one letter and one digit');
+
+export const Email = z.string().trim().toLowerCase().max(254).email('enter a valid email address');
+
+export const SignupRequest = z.object({ name: NonEmpty.max(80), email: Email, password: Password }).strict();
+export type SignupRequest = z.input<typeof SignupRequest>;
+
+export const LoginRequest = z.object({ email: Email, password: z.string().min(1).max(200) }).strict();
+export type LoginRequest = z.input<typeof LoginRequest>;
+
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRoleName;
+  status: UserStatus;
+  /** Owners and admins: Settings, Manage users, every project. */
+  isAdmin: boolean;
+  avatarColor: string;
+  workspace: { id: string; name: string };
+}
+
+/** GET /v1/auth/session: the signed-in user, or null (the browser then shows the sign-in page). */
+export interface SessionResponse {
+  user: SessionUser | null;
+}
+
+export interface AdminUserView {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRoleName;
+  status: UserStatus;
+  createdAt: string;
+  lastLoginAt: string | null;
+  projectCount: number;
+  /** The admin's own row: its status and role cannot be changed from here. */
+  isSelf: boolean;
+}
+
+export const ADMIN_USERS_PAGE = 50;
+
+/** GET /v1/admin/users: newest first, a page at a time; `cursor` is the previous page's nextCursor. */
+export const AdminUserQuery = z
+  .object({
+    status: UserStatus.optional(),
+    q: z.string().trim().max(120).optional(),
+    cursor: z.string().max(200).optional(),
+  })
+  .strict();
+export type AdminUserQuery = z.infer<typeof AdminUserQuery>;
+
+export interface AdminUserListResponse {
+  users: AdminUserView[];
+  /** Workspace-wide counts per status, for the filter tabs. */
+  counts: Record<UserStatus, number>;
+  nextCursor: string | null;
+}
+
+export const AdminUserPatch = z
+  .object({
+    status: z.enum(['active', 'restricted', 'blocked']),
+    role: z.enum(['admin', 'editor']),
+  })
+  .partial()
+  .strict()
+  .refine((p) => p.status !== undefined || p.role !== undefined, 'change the status or the role');
+export type AdminUserPatch = z.infer<typeof AdminUserPatch>;

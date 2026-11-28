@@ -1,5 +1,12 @@
 import type {
   AcceptEditResponse,
+  AdminUserListResponse,
+  AdminUserPatch,
+  AdminUserView,
+  LoginRequest,
+  SessionResponse,
+  SignupRequest,
+  UserStatus,
   DocumentView,
   PlanDecisionRequest,
   PlanView,
@@ -82,6 +89,8 @@ export const projectsApi = {
   create: (body: CreateProjectRequest, o: WriteOptions) => write<ProjectView>('POST', '/v1/projects', body, o),
   update: (id: string, body: UpdateProjectRequest, o: WriteOptions) =>
     write<ProjectView>('PATCH', project(id), body, o),
+  /** Deletes the project from the workspace (soft delete on the server, audited). */
+  remove: (id: string, o: WriteOptions) => write<void>('DELETE', project(id), undefined, o),
   /** Re-runs the background step that failed (the project's `problem`). */
   retry: (id: string, o: WriteOptions) => write<ProjectView>('POST', `${project(id)}/retry`, undefined, o),
 };
@@ -179,4 +188,35 @@ export const settingsApi = {
     write<DefaultsResponse>('PUT', '/v1/settings/defaults', d, o),
   budget: (o: ReadOptions = {}) => client.request<BudgetResponse>('/v1/settings/budget', o),
   saveBudget: (b: Budget, o: WriteOptions) => write<BudgetResponse>('PUT', '/v1/settings/budget', b, o),
+};
+
+/**
+ * Sign-in and sign-up are never retried or replayed: each attempt counts towards the lockout, and the session
+ * cookie comes back only on a fresh response.
+ */
+export const authApi = {
+  session: (o: ReadOptions = {}) => client.request<SessionResponse>('/v1/auth/session', o),
+  login: (body: LoginRequest, o: ReadOptions = {}) =>
+    client.request<SessionResponse>('/v1/auth/login', { method: 'POST', body, retries: 0, signal: o.signal }),
+  signup: (body: SignupRequest, o: ReadOptions = {}) =>
+    client.request<SessionResponse>('/v1/auth/signup', { method: 'POST', body, retries: 0, signal: o.signal }),
+  logout: () => client.request<void>('/v1/auth/logout', { method: 'POST', retries: 1 }),
+};
+
+export interface UserListQuery {
+  status?: UserStatus;
+  q?: string;
+  cursor?: string;
+}
+
+export const usersApi = {
+  list: (query: UserListQuery, o: ReadOptions = {}) => {
+    const params = new URLSearchParams(
+      Object.entries(query).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''),
+    );
+    const qs = params.toString();
+    return client.request<AdminUserListResponse>(`/v1/admin/users${qs ? `?${qs}` : ''}`, o);
+  },
+  update: (id: string, body: AdminUserPatch, o: WriteOptions) =>
+    write<AdminUserView>('PATCH', `/v1/admin/users/${enc(id)}`, body, o),
 };

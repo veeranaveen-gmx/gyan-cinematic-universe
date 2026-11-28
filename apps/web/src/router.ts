@@ -50,12 +50,16 @@ export type Route =
   | { name: 'new' }
   | { name: 'project'; projectId: string; step: StepId | null }
   | { name: 'settings'; tab: SettingsTab }
+  | { name: 'users' }
   | { name: 'not-found' };
 
 export function parseRoute(path: string): Route {
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   if (parts.length === 0) return { name: 'dashboard' };
   if (parts[0] === 'new' && parts.length === 1) return { name: 'new' };
+  if (parts[0] === 'users' && parts.length === 1) return { name: 'users' };
+  // Signed in, the sign-in addresses lead home.
+  if ((parts[0] === 'login' || parts[0] === 'signup') && parts.length === 1) return { name: 'dashboard' };
   if (parts[0] === 'projects' && parts[1] && parts.length <= 3) {
     const step = parts[2];
     if (step === undefined) return { name: 'project', projectId: parts[1], step: null };
@@ -73,4 +77,5 @@ export const paths = {
   newProject: () => '/new',
   project: (id: string, step?: StepId) => `/projects/${encodeURIComponent(id)}${step ? `/${step}` : ''}`,
   settings: (tab: SettingsTab = 'profile') => `/settings/${tab}`,
+  users: () => '/users',
 };

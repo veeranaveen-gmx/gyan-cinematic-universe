@@ -79,11 +79,6 @@ const plans = new PlanService({ db, gateway, queue, logger });
 const storage = createStorage(config.storage);
 const exports = new ExportService({ db, plans, storage, logger });
 
-if (role === 'worker' || role === 'all') {
-  const worker = await startWorker(boss, db, logger, projects, plans, exports);
-  stops.push(() => worker.stop());
-}
-
 if (role === 'web' || role === 'all') {
   const hub = new EventHub(config.databaseUrl, logger);
   await hub.start();
@@ -108,6 +103,13 @@ if (role === 'web' || role === 'all') {
   });
   await app.listen({ host: '0.0.0.0', port: config.port });
   stops.push(() => app.close());
+}
+
+// Workers register after the API is listening, so the API answers as early as possible; jobs queued meanwhile
+// simply wait in Postgres until a worker picks them up.
+if (role === 'worker' || role === 'all') {
+  const worker = await startWorker(boss, db, logger, projects, plans, exports);
+  stops.push(() => worker.stop());
 }
 
 let shuttingDown = false;

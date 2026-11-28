@@ -24,7 +24,7 @@ import {
   type ProjectView,
   type ShotPatchRequest,
 } from '@gcu/shared';
-import type { Actor } from '../actor.js';
+import { projectScope, type Actor } from '../actor.js';
 import { currentSignal } from '../call-scope.js';
 import { publish } from '../events/bus.js';
 import { QUEUES, type JobQueue, type ProjectJob } from '../jobs/queue.js';
@@ -97,7 +97,7 @@ export class PlanService {
   }
 
   async #project(actor: Actor, id: string): Promise<ProjectRow> {
-    const row = await this.d.db.project.findFirst({ where: { id, tenantId: actor.tenantId, deletedAt: null } });
+    const row = await this.d.db.project.findFirst({ where: { id, ...projectScope(actor), deletedAt: null } });
     if (!row) throw new HttpProblem(404, 'not_found', 'Project not found');
     return row;
   }

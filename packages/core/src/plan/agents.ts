@@ -43,7 +43,7 @@ export interface BreakdownContext {
 /** Word limits per field, so the plan reads like a shot list, not prose (checked in code, repaired once). */
 export const FIELD_WORDS = { camera: 10, emotion: 6, sound: 12, delivery: 8, whatWeSee: 45 } as const;
 
-const RULES = `You are the planner in Shot Planner. You turn an approved story into a shot-by-shot plan that image, video and sound teams will follow exactly.
+const RULES = `You are the planner in GMX Cinematic Universe. You turn an approved story into a shot-by-shot plan that image, video and sound teams will follow exactly.
 - Every value is concrete and visual: name who, where, what moves, the light, the lens feel. Never use these vague words, even when an answer you were given uses them: ${BANNED_VAGUE_TERMS.map((t) => `"${t}"`).join(', ')}. Give a number or a concrete detail instead ("three steps", not "a few steps").
 - Use only the characters and locations in the registries, by their IDs (or "villagers" / "crowd" / "extras" for groups).
 - In prose fields write character names as names ("Theo"), never their IDs ("theo").

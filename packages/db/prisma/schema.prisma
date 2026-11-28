@@ -20,6 +20,14 @@ enum UserRole {
   viewer
 }
 
+/// pending: signed up, waiting for an admin. restricted: may sign in and read, never write. blocked: cannot sign in.
+enum UserStatus {
+  pending
+  active
+  restricted
+  blocked
+}
+
 enum EntryPath {
   idea
   story
@@ -159,21 +167,50 @@ model Tenant {
 }
 
 model User {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String    @map("tenant_id") @db.Uuid
-  email       String
-  role        UserRole
-  displayName String    @map("display_name")
-  jobTitle    String    @default("") @map("job_title")
-  avatarColor String    @default("#355ea6") @map("avatar_color")
-  timeZone    String    @default("UTC") @map("time_zone")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  projects    Project[]
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String     @map("tenant_id") @db.Uuid
+  email        String
+  role         UserRole
+  displayName  String     @map("display_name")
+  jobTitle     String     @default("") @map("job_title")
+  avatarColor  String     @default("#355ea6") @map("avatar_color")
+  timeZone     String     @default("UTC") @map("time_zone")
+  status       UserStatus @default(active)
+  /// scrypt hash (see apps/server/src/auth/password.ts); NULL means the account cannot sign in with a password.
+  passwordHash String?    @map("password_hash")
+  /// Consecutive failed sign-ins; reset on success. Drives the lockout in lockedUntil.
+  failedLogins Int        @default(0) @map("failed_logins")
+  lockedUntil  DateTime?  @map("locked_until") @db.Timestamptz(3)
+  lastLoginAt  DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenant       Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projects     Project[]
+  sessions     Session[]
 
+  // Sign-in is by email alone, so emails are also unique across workspaces, ignoring case:
+  // users_email_lower_key is an expression index created in the migration (Prisma cannot express it).
   @@unique([tenantId, email])
+  @@index([tenantId, status, createdAt])
   @@map("users")
+}
+
+/// A signed-in browser. Only the SHA-256 of the cookie token is stored, so a database leak yields no usable sessions.
+model Session {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  userId     String    @map("user_id") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
 }
 
 model Project {
@@ -214,6 +251,7 @@ model Project {
 
   @@index([tenantId, createdAt])
   @@index([tenantId, updatedAt])
+  @@index([tenantId, ownerId, updatedAt])
   @@map("projects")
 }
 
@@ -550,6 +588,8 @@ model Upload {
   sizeBytes     Int          @map("size_bytes")
   contentType   String       @map("content_type")
   storageKey    String       @map("storage_key")
+  /// Who uploaded it; only they can attach it to a project. NULL for uploads made before sign-in existed.
+  createdBy     String?      @map("created_by") @db.Uuid
   status        UploadStatus @default(pending)
   extractedText String?      @map("extracted_text")
   meta          Json         @default("{}")

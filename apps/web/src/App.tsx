@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { Icon } from './components/Icon';
 import { OverlayProvider } from './components/Overlays';
 import { Sidebar } from './components/Sidebar';
-import { EmptyState, LoadingState } from './components/States';
+import { EmptyState, ErrorState, LoadingState } from './components/States';
 import { Topbar } from './components/Topbar';
 import { navigate, parseRoute, paths, usePath, type Route } from './router';
 import { AppProvider, useApp } from './state/AppContext';
+import { SessionProvider, useSession } from './state/session';
+import { AuthScreen, PendingScreen } from './screens/auth/AuthScreen';
 import { Dashboard } from './screens/Dashboard';
 import { NewProjectScreen } from './screens/input/NewProjectScreen';
 import { ProjectRedirect, StepUnavailable } from './screens/ProjectRoutes';
@@ -17,13 +20,35 @@ const ExportScreen = lazy(() => import('./screens/export/ExportScreen').then((m)
 const ProjectInputScreen = lazy(() =>
   import('./screens/input/ProjectInputScreen').then((m) => ({ default: m.ProjectInputScreen })),
 );
+const UsersScreen = lazy(() => import('./screens/users/UsersScreen').then((m) => ({ default: m.UsersScreen })));
 const SettingsScreen = lazy(() =>
   import('./screens/settings/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
 );
 
 export function App() {
   return (
-    <AppProvider>
+    <SessionProvider>
+      <SessionGate />
+    </SessionProvider>
+  );
+}
+
+/** Nothing of the workspace renders, or loads, until the session says who is signed in and that they may enter. */
+function SessionGate() {
+  const { user, error, refresh } = useSession();
+  const path = usePath();
+  if (user === undefined) {
+    return (
+      <main className="auth-page" id="main">
+        {error ? <ErrorState error={error} onRetry={refresh} /> : <LoadingState label="Loading…" />}
+      </main>
+    );
+  }
+  if (user === null) return <AuthScreen mode={path === '/signup' ? 'signup' : 'login'} />;
+  if (user.status === 'pending') return <PendingScreen />;
+  // Keyed by user: signing in as someone else starts from a clean app state.
+  return (
+    <AppProvider key={user.id} isAdmin={user.isAdmin}>
       <OverlayProvider>
         <Shell />
       </OverlayProvider>
@@ -32,7 +57,7 @@ export function App() {
 }
 
 function crumbTitle(route: Route): string {
-  return route.name === 'settings' ? 'Settings' : 'Projects';
+  return route.name === 'settings' ? 'Settings' : route.name === 'users' ? 'Manage users' : 'Projects';
 }
 
 function Shell() {
@@ -60,11 +85,27 @@ function Shell() {
       <div className="main">
         <Topbar crumbTitle={crumbTitle(route)} onMenu={() => setMenuOpen((o) => !o)} />
         <main className="content" id="main">
+          <RestrictedBanner />
           <Suspense fallback={<LoadingState label="Loading…" />}>
             <Screen route={route} />
           </Suspense>
         </main>
       </div>
+    </div>
+  );
+}
+
+/** Restricted accounts can look but not change anything; say so once, above every screen. */
+function RestrictedBanner() {
+  const { user } = useSession();
+  if (user?.status !== 'restricted') return null;
+  return (
+    <div className="callout warn restricted-banner" role="status">
+      <Icon name="lock" size={16} />
+      <span>
+        <b>Your account is read-only.</b> An admin has restricted it, so you can view projects but not create or change
+        them.
+      </span>
     </div>
   );
 }
@@ -77,6 +118,8 @@ function Screen({ route }: { route: Route }) {
       return <NewProjectScreen />;
     case 'settings':
       return <SettingsScreen tab={route.tab} />;
+    case 'users':
+      return <UsersScreen />;
     case 'project':
       if (route.step === null) return <ProjectRedirect projectId={route.projectId} />;
       if (route.step === 'input') return <ProjectInputScreen key={route.projectId} projectId={route.projectId} />;

@@ -5,7 +5,7 @@ import pdfmake from 'pdfmake';
 import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces.js';
 
 /** Bumped whenever the layout changes; part of the document's content hash, so a layout change re-renders. */
-export const TEMPLATE_VERSION = 'shot-planner-pdf@1';
+export const TEMPLATE_VERSION = 'shot-planner-pdf@2';
 
 const require = createRequire(import.meta.url);
 const fontDir = join(dirname(require.resolve('pdfmake/package.json')), 'fonts', 'Roboto');
@@ -239,8 +239,8 @@ export function planDocument(plan: PlanView, opts: PdfOptions): TDocumentDefinit
     // A fixed creation date keeps the bytes identical for identical inputs.
     info: {
       title: `Shot Planner: ${plan.title}`,
-      author: 'Shot Planner',
-      creator: 'Shot Planner',
+      author: 'GMX Cinematic Universe',
+      creator: 'GMX Cinematic Universe',
       creationDate: approved,
     } as TDocumentDefinitions['info'],
     footer: (page: number, pages: number): Content => ({
@@ -248,7 +248,7 @@ export function planDocument(plan: PlanView, opts: PdfOptions): TDocumentDefinit
         opts.approvedFooter
           ? { text: `Approved by the creator · version ${plan.version}`, fontSize: 7, color: C.muted }
           : { text: '' },
-        { text: `${page} / ${pages}`, fontSize: 7, color: C.muted, alignment: 'right' },
+        { text: `GMX Cinematic Universe · ${page} / ${pages}`, fontSize: 7, color: C.muted, alignment: 'right' },
       ],
       margin: [40, 12, 40, 0],
     }),
