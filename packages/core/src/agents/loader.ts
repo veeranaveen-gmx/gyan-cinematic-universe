@@ -140,4 +140,6 @@ export function assertAgents(required: Record<string, string[]>): void {
 export const REQUIRED_AGENT_TASKS = {
   'story-narrator': ['draft', 'turn', 'apply', 'edit'],
   'intent-capture': ['derive', 'issues', 'turn', 'summary'],
+  'art-director': ['character', 'location', 'panel', 'keyframe'],
+  'board-reviewer': ['review'],
 } as const satisfies Record<string, string[]>;

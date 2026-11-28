@@ -6,9 +6,18 @@ export interface ProviderConnection {
   baseUrl: string | null;
 }
 
+/** An image given to a model, with the words that introduce it ("Reference: Theo", "Panel S03_SH02"). */
+export interface ImageInput {
+  label: string;
+  mimeType: string;
+  data: Uint8Array;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Images shown with a user message, each introduced by its label. Needs a model with the `vision` capability. */
+  images?: readonly ImageInput[];
 }
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
@@ -47,6 +56,10 @@ export interface Usage {
   gpuSeconds: number;
   /** Transcription billed by duration. */
   audioSeconds: number;
+  /** Part of outputTokens spent on drawn images, billed at the image output price. */
+  imageOutputTokens: number;
+  /** Images returned by the call. */
+  images: number;
 }
 
 export const ZERO_USAGE: Usage = {
@@ -56,6 +69,8 @@ export const ZERO_USAGE: Usage = {
   reasoningTokens: 0,
   gpuSeconds: 0,
   audioSeconds: 0,
+  imageOutputTokens: 0,
+  images: 0,
 };
 
 export type FinishReason = 'stop' | 'length' | 'refusal' | 'filtered';
@@ -85,6 +100,35 @@ export interface TranscribeResult {
   requestId: string | null;
 }
 
+export type ImageSize = '1K' | '2K' | '4K';
+
+export interface ImageRequest {
+  model: string;
+  system: string;
+  prompt: string;
+  /** Reference images attached to the request (approved character and location sheets, the panel to follow). */
+  references: readonly ImageInput[];
+  /** e.g. "16:9", "2:3". */
+  aspectRatio: string;
+  size: ImageSize;
+  signal: AbortSignal;
+}
+
+export interface GeneratedImage {
+  mimeType: string;
+  data: Uint8Array;
+}
+
+export interface ImageResult {
+  images: GeneratedImage[];
+  /** Any words the model returned with the image. */
+  text: string;
+  finish: FinishReason;
+  servedModel: string;
+  usage: Usage;
+  requestId: string | null;
+}
+
 export interface DiscoveredModel {
   modelId: string;
   displayName: string;
@@ -96,9 +140,12 @@ export interface DiscoveredModel {
 /** One provider's API behind a common shape. Adapters hold no state between calls and never retry. */
 export interface ProviderAdapter {
   readonly provider: Provider;
+  /** True when `generate` sends the images attached to messages; others refuse such requests. */
+  readonly imageInput?: boolean;
   listModels(conn: ProviderConnection, signal: AbortSignal): Promise<DiscoveredModel[]>;
   generate(conn: ProviderConnection, req: AdapterRequest): Promise<AdapterResult>;
   transcribe?(conn: ProviderConnection, req: TranscribeRequest): Promise<TranscribeResult>;
+  generateImage?(conn: ProviderConnection, req: ImageRequest): Promise<ImageResult>;
 }
 
 /** Prices in USD. A null price means unknown; the call is still metered but marked unpriced. */
@@ -107,6 +154,8 @@ export interface ModelPricing {
   cachedInPerMTok: number | null;
   outPerMTok: number | null;
   gpuSecond: number | null;
+  /** Image output tokens; null bills drawn images as unpriced. */
+  imageOutPerMTok: number | null;
 }
 
 export interface ResolvedModel {

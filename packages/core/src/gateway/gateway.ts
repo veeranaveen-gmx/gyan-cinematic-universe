@@ -12,6 +12,10 @@ import type {
   CallSettings,
   ChatMessage,
   DiscoveredModel,
+  GeneratedImage,
+  ImageInput,
+  ImageResult,
+  ImageSize,
   ProviderAdapter,
   ProviderConnection,
   ResolvedModel,
@@ -42,6 +46,7 @@ export interface UsageRecord {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  images: number;
   gpuSeconds: number;
   costUsd: number;
   latencyMs: number;
@@ -66,7 +71,7 @@ export interface GatewayOptions {
   usage: UsagePort;
   logger: GatewayLogger;
   /** Deadline for one provider call. */
-  timeoutMs?: { text: number; transcribe: number; discovery: number };
+  timeoutMs?: { text: number; transcribe: number; discovery: number; image?: number };
   /** Extra attempts on the same model for retryable errors. */
   maxRetries?: number;
   backoff?: BackoffOptions;
@@ -84,6 +89,15 @@ export interface TextRequest {
   messages: readonly ChatMessage[];
   /** Overrides the role's setting for this call. */
   maxOutputTokens?: number;
+}
+
+/** One drawn image: instructions, the references to follow, and its shape. */
+export interface ImageGenRequest {
+  system: string;
+  prompt: string;
+  references: readonly ImageInput[];
+  aspectRatio: string;
+  size: ImageSize;
 }
 
 export interface AudioInput {
@@ -112,7 +126,7 @@ export interface GatewayResult<T> {
   promptVersion: string;
 }
 
-type RawResult = AdapterResult | TranscribeResult;
+type RawResult = AdapterResult | TranscribeResult | ImageResult;
 
 interface Plan<T> {
   role: AgentRole;
@@ -129,6 +143,15 @@ interface Plan<T> {
 }
 
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** A request that shows the model images also needs a model that can read them. */
+function textNeeds(req: TextRequest, base: Capability[]): Capability[] {
+  return req.messages.some((m) => (m.images?.length ?? 0) > 0) ? [...base, 'vision'] : base;
+}
+
+function hasImages(req: TextRequest): boolean {
+  return req.messages.some((m) => (m.images?.length ?? 0) > 0);
+}
 
 const CheckAnswer = z.object({ ok: z.boolean() });
 const CHECK_REQUEST: TextRequest = {
@@ -201,11 +224,11 @@ export class ModelGateway {
   ): Promise<GatewayResult<string>> {
     return this.#run(ctx, opts, {
       role,
-      needs: ['text'],
+      needs: textNeeds(req, ['text']),
       timeoutMs: this.#opts.timeoutMs.text,
       maxOutputTokens: req.maxOutputTokens,
       call: (adapter, model, settings, signal) =>
-        adapter.generate(model.connection, {
+        this.#withImages(adapter, model, req).generate(model.connection, {
           model: model.modelId,
           system: req.system,
           messages: req.messages,
@@ -233,11 +256,11 @@ export class ModelGateway {
     const jsonSchema = toJsonSchema(schema);
     return this.#run(ctx, opts, {
       role,
-      needs: ['text', 'json'],
+      needs: textNeeds(req, ['text', 'json']),
       timeoutMs: this.#opts.timeoutMs.text,
       maxOutputTokens: req.maxOutputTokens,
       call: (adapter, model, settings, signal) =>
-        adapter.generate(model.connection, {
+        this.#withImages(adapter, model, req).generate(model.connection, {
           model: model.modelId,
           system: req.system,
           messages: req.messages,
@@ -248,6 +271,51 @@ export class ModelGateway {
       interpret: (raw, model) => {
         assertFinished(raw as AdapterResult, model);
         return parseStructured(raw.text, schema, model);
+      },
+    });
+  }
+
+  /**
+   * Draws one image. Same pipeline as text: role resolution, capability and budget guards, limits, retries with
+   * backoff, failover to the backup model, and metering (images and image tokens included).
+   */
+  generateImage(
+    role: AgentRole,
+    ctx: CallContext,
+    req: ImageGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<GeneratedImage>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: req.references.length > 0 ? ['image', 'vision'] : ['image'],
+      timeoutMs: this.#opts.timeoutMs.image ?? 240_000,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.generateImage) {
+          throw new GatewayError('capability', `${model.provider} cannot draw images here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.generateImage(model.connection, {
+          model: model.modelId,
+          system: req.system,
+          prompt: req.prompt,
+          references: req.references,
+          aspectRatio: req.aspectRatio,
+          size: req.size,
+          signal,
+        });
+      },
+      interpret: (raw, model) => {
+        const result = raw as ImageResult;
+        const opts = { provider: model.provider, model: model.modelId, requestId: result.requestId };
+        if (result.finish === 'filtered') throw new GatewayError('filtered', 'the provider blocked this image', opts);
+        if (result.finish === 'refusal') throw new GatewayError('refusal', 'the model declined to draw this', opts);
+        const first = result.images[0];
+        // A reply with words and no picture is a bad answer, retried like invalid JSON.
+        if (!first) throw new GatewayError('invalid_output', 'the model answered without an image', opts);
+        return first;
       },
     });
   }
@@ -309,6 +377,17 @@ export class ModelGateway {
       { bytes: silentWav(500), mimeType: 'audio/wav', fileName: 'check.wav' },
       { profile: { ...profile, role: 'transcriber' } },
     );
+  }
+
+  /** Refuses to send images to an adapter that would silently drop them. */
+  #withImages(adapter: ProviderAdapter, model: ResolvedModel, req: TextRequest): ProviderAdapter {
+    if (hasImages(req) && !adapter.imageInput) {
+      throw new GatewayError('capability', `${model.provider} cannot be shown images here`, {
+        provider: model.provider,
+        model: model.modelId,
+      });
+    }
+    return adapter;
   }
 
   breakerState(provider: Provider, modelId: string): 'closed' | 'open' | 'half_open' {
@@ -492,6 +571,7 @@ export class ModelGateway {
         cachedInputTokens: raw.usage.cachedInputTokens,
         outputTokens: raw.usage.outputTokens,
         reasoningTokens: raw.usage.reasoningTokens,
+        images: raw.usage.images,
         costUsd,
         outcome: error?.kind ?? 'ok',
         // Field paths and rule messages only, never the model's text.
@@ -524,6 +604,7 @@ export class ModelGateway {
       inputTokens: usage.inputTokens,
       cachedInputTokens: usage.cachedInputTokens,
       outputTokens: usage.outputTokens,
+      images: usage.images,
       gpuSeconds: usage.gpuSeconds,
       costUsd: cost.usd,
       latencyMs,

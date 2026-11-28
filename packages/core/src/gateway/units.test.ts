@@ -9,7 +9,7 @@ import { backoffDelay } from './retry.js';
 import { ZERO_USAGE } from './types.js';
 
 describe('cost', () => {
-  const pricing = { inPerMTok: 2, cachedInPerMTok: 0.5, outPerMTok: 8, gpuSecond: 0.001 };
+  const pricing = { inPerMTok: 2, cachedInPerMTok: 0.5, outPerMTok: 8, gpuSecond: 0.001, imageOutPerMTok: 100 };
 
   it('bills cached input at the cached price and the rest at list price', () => {
     const cost = computeCost(
@@ -17,6 +17,18 @@ describe('cost', () => {
       pricing,
     );
     expect(cost).toEqual({ usd: 1.2 + 0.2 + 0.8, priced: true });
+  });
+
+  it('bills drawn images at the image output price and the rest of the output at the text price', () => {
+    const cost = computeCost(
+      { ...ZERO_USAGE, inputTokens: 1_000_000, outputTokens: 1_100_000, imageOutputTokens: 1_000_000, images: 893 },
+      pricing,
+    );
+    expect(cost).toEqual({ usd: 2 + 0.8 + 100, priced: true });
+    expect(
+      computeCost({ ...ZERO_USAGE, outputTokens: 1120, imageOutputTokens: 1120 }, { ...pricing, imageOutPerMTok: null })
+        .priced,
+    ).toBe(false);
   });
 
   it('falls back to the input price when there is no cached price', () => {
@@ -36,7 +48,7 @@ describe('cost', () => {
     expect(
       computeCost(
         { ...ZERO_USAGE, gpuSeconds: 12.5 },
-        { inPerMTok: null, cachedInPerMTok: null, outPerMTok: null, gpuSecond: 0.002 },
+        { inPerMTok: null, cachedInPerMTok: null, outPerMTok: null, gpuSecond: 0.002, imageOutPerMTok: null },
       ),
     ).toEqual({
       usd: 0.025,

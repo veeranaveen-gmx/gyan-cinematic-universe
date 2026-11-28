@@ -24,7 +24,9 @@ export function computeCost(usage: Usage, pricing: ModelPricing): Cost {
   const cached = Math.min(usage.cachedInputTokens, usage.inputTokens);
   charge(usage.inputTokens - cached, pricing.inPerMTok, PER_MTOK);
   charge(cached, pricing.cachedInPerMTok ?? pricing.inPerMTok, PER_MTOK);
-  charge(usage.outputTokens, pricing.outPerMTok, PER_MTOK);
+  const imageTokens = Math.min(usage.imageOutputTokens, usage.outputTokens);
+  charge(usage.outputTokens - imageTokens, pricing.outPerMTok, PER_MTOK);
+  charge(imageTokens, pricing.imageOutPerMTok, PER_MTOK);
   charge(usage.gpuSeconds, pricing.gpuSecond);
   // Duration-billed transcription has no price column yet; it is metered and marked unpriced.
   if (usage.audioSeconds > 0 && usage.inputTokens === 0) priced = false;

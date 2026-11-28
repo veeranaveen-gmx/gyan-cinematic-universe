@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GatewayError } from './errors.js';
 import { ModelGateway, type GatewayOptions } from './gateway.js';
 import { ctx, MemoryPorts, model, profile, result, ScriptedAdapter, silentLogger } from '../test/fakes.js';
+import { ZERO_USAGE, type ImageRequest, type ImageResult, type ProviderAdapter } from './types.js';
 
 const Answer = z.object({ title: z.string().min(1), shots: z.number().int() });
 const req = { system: 'You plan shots.', messages: [{ role: 'user' as const, content: 'Plan it.' }] };
@@ -227,5 +228,105 @@ describe('ModelGateway local back-pressure', () => {
     for (let i = 0; i < 3; i++) await expect(gw.generateText('planner', ctx, req)).rejects.toBeTruthy();
     expect(gw.breakerState('openai', 'gpt-6.2-sol')).toBe('closed');
     expect(openai.calls).toHaveLength(0);
+  });
+});
+
+describe('ModelGateway images', () => {
+  const PIXEL = new Uint8Array([137, 80, 78, 71]);
+  const imageResult = (over: Partial<ImageResult> = {}): ImageResult => ({
+    images: [{ mimeType: 'image/png', data: PIXEL }],
+    text: '',
+    finish: 'stop',
+    servedModel: 'gemini-3-pro-image',
+    requestId: 'req_img',
+    usage: { ...ZERO_USAGE, inputTokens: 1000, outputTokens: 1120, imageOutputTokens: 1120, images: 1 },
+    ...over,
+  });
+
+  class ImageAdapter extends ScriptedAdapter {
+    readonly imageCalls: ImageRequest[] = [];
+    constructor(
+      provider: ProviderAdapter['provider'],
+      private readonly images: Array<ImageResult | Error>,
+      readonly imageInput = true,
+    ) {
+      super(provider, []);
+    }
+    generateImage(_conn: unknown, req: ImageRequest): Promise<ImageResult> {
+      this.imageCalls.push(req);
+      const step = this.images.shift();
+      if (!step) return Promise.reject(new Error('script exhausted'));
+      return step instanceof Error ? Promise.reject(step) : Promise.resolve(step);
+    }
+  }
+
+  const imageModel = model({
+    provider: 'vertex',
+    modelId: 'gemini-3-pro-image',
+    capabilities: ['image', 'vision'],
+    pricing: { inPerMTok: 2, cachedInPerMTok: null, outPerMTok: 12, gpuSecond: null, imageOutPerMTok: 120 },
+  });
+  const drawing = {
+    system: 'Draw storyboard frames.',
+    prompt: 'Theo on the wall.',
+    references: [{ label: 'Reference: Theo', mimeType: 'image/png', data: PIXEL }],
+    aspectRatio: '16:9',
+    size: '2K' as const,
+  };
+
+  it('draws an image and meters it with image tokens priced at the image rate', async () => {
+    const vertex = new ImageAdapter('vertex', [imageResult()]);
+    const ports = new MemoryPorts(() => profile({ role: 'illustrator', primary: imageModel }));
+    const out = await gateway({ vertex }, ports).generateImage(
+      'illustrator',
+      { ...ctx, step: 'final_keyframe' },
+      drawing,
+    );
+    expect(out.value.data).toEqual(PIXEL);
+    // 1000 input tokens at $2/M + 1120 image tokens at $120/M.
+    expect(out.costUsd).toBeCloseTo(0.002 + 0.1344);
+    expect(ports.rows[0]).toMatchObject({ step: 'final_keyframe', images: 1, outputTokens: 1120, role: 'illustrator' });
+    expect(vertex.imageCalls[0]).toMatchObject({ aspectRatio: '16:9', size: '2K', model: 'gemini-3-pro-image' });
+  });
+
+  it('retries an answer that came back without a picture, metering both', async () => {
+    const vertex = new ImageAdapter('vertex', [
+      imageResult({ images: [], text: 'I cannot.', usage: { ...ZERO_USAGE, inputTokens: 900, outputTokens: 4 } }),
+      imageResult(),
+    ]);
+    const ports = new MemoryPorts(() => profile({ role: 'illustrator', primary: imageModel }));
+    const out = await gateway({ vertex }, ports).generateImage('illustrator', ctx, drawing);
+    expect(out.attempts).toBe(2);
+    expect(ports.rows.map((r) => r.note)).toEqual(['invalid_output', 'retry 1']);
+  });
+
+  it('does not fail over a blocked image to another model', async () => {
+    const vertex = new ImageAdapter('vertex', [imageResult({ images: [], finish: 'filtered' })]);
+    const gemini = new ImageAdapter('gemini', [imageResult()]);
+    const ports = new MemoryPorts(() =>
+      profile({ role: 'illustrator', primary: imageModel, backup: { ...imageModel, provider: 'gemini' } }),
+    );
+    await expect(gateway({ vertex, gemini }, ports).generateImage('illustrator', ctx, drawing)).rejects.toMatchObject({
+      kind: 'filtered',
+    });
+    expect(gemini.imageCalls).toHaveLength(0);
+  });
+
+  it('refuses a role whose model cannot draw, and images sent to a model that cannot read them', async () => {
+    const ports = new MemoryPorts(() => profile({ role: 'illustrator' }));
+    await expect(
+      gateway({ openai: new ImageAdapter('openai', []) }, ports).generateImage('illustrator', ctx, drawing),
+    ).rejects.toMatchObject({ kind: 'capability' });
+
+    const reviewer = model({ provider: 'anthropic', capabilities: ['text', 'json', 'vision'] });
+    const blind = new ImageAdapter('anthropic', [], false);
+    const vision = new MemoryPorts(() => profile({ role: 'vision_reviewer', primary: reviewer }));
+    const withImage = {
+      system: 's',
+      messages: [{ role: 'user' as const, content: 'Review.', images: drawing.references }],
+    };
+    await expect(
+      gateway({ anthropic: blind }, vision).generateJson('vision_reviewer', ctx, withImage, Answer, 'review'),
+    ).rejects.toMatchObject({ kind: 'capability' });
   });
 });
