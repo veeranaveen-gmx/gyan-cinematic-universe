@@ -930,6 +930,35 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 ---
 
+## 11b. Track 02: Characters, Locations & Shot Images ("Look" step)
+
+*Status (28 Nov 2026): built on branch `feat/track-02-images`; build, lint, format and every test green (end-to-end flow on Postgres with a fake image provider). One live Vertex image call succeeded; live use is blocked until the Google Cloud billing account is upgraded (see Setup).*
+
+**Flow (the Track 02 brief, sample pack `sample-packs/Track-02_…`):** a sixth step, Look, opens once the shot plan is locked.
+
+1. **Library:** one reference per character (full body, plain background, no text, 2:3) and per location (16:9, in the light of the scene it first appears in), drawn in parallel. Each is approved, fixed with a one-line comment (only that image is redrawn, with the previous version attached), or replaced by the creator's own upload.
+2. **Storyboards:** Scene 1 is boarded and approved first, so the look is fixed before the other scenes. One draft panel per shot, each drawn with the approved references of its characters and location. When the last panel is ready, code lays out the board (sharp: grid, shot ID, framing, action, exact dialogue) and the vision reviewer checks every panel against the plan and the references (verdict approve / check / fix and a note, plus notes across the board). The creator approves the board, or fixes one panel; the board is recomposed and reviewed again.
+3. **Final images:** one 2K 16:9 image per shot of an approved board, from its approved panel (composition) and the references (identity); a "check" note from the review goes into the prompt. Each is approved or fixed.
+4. **Export:** a zip in the sample pack's layout: `library/characters/*.png`, `library/locations/*.png`, `storyboards/S0n_storyboard.png` + `_review.pdf`, `keyframes/S0n_SHnn.png` + `settings.json`, and `usage-log.csv` with a TOTAL row and the cost per approved final image.
+
+**Architecture (same rules as the rest of this document):**
+
+- Provider `vertex` (Gemini on Vertex AI, billed to the workspace's own Google Cloud project): the saved key is a service account's JSON key with the Vertex AI User role, exchanged for short-lived tokens (token endpoint pinned to Google). The Gemini API adapter (`gemini`, API key) can draw images too.
+- Gateway: `generateImage` with the same guards, retries, failover and metering as text; capabilities `image` and `vision`; image output tokens priced by `price_image_out_per_mtok`; images counted in the usage log.
+- Roles: `storyboarder` (draft panels, default `gemini-3.1-flash-image`), `illustrator` (references and final images, default `gemini-3-pro-image`, priced $2 / $12 / $120 per million tokens), `vision_reviewer` (default `gemini-3.8-flash`). Changeable in Settings › Model for each job; the unpriced ones show "No price yet" until a price is entered.
+- Agents: `art-director.md` (character, location, panel, keyframe) and `board-reviewer.md` (review), sharing the `visual-continuity` skill.
+- Data: `look_images`, one row per version of one image (character, location, panel, board, keyframe), with status, S3 key, prompt, references, review, cost. `projects.look` holds the plan version, art direction and draft quality.
+- Jobs: `look.image.v1` (one per image version) and `look.board.v1` (compose and review a scene), 15-minute expiry. A failure after the retries marks that one image "Needs you" with a Try again button; it never blocks the project.
+- API: `/v1/projects/:id/look` (+ `/start`, `/style`, `/images/:imageId/decision`, `/images/:imageId/retry`, `/boards`, `/keyframes`, `/uploads`, `/uploads/confirm`, `/export`). Uploads use HMAC-signed tickets and presigned S3 PUTs; files are checked as images.
+- Runtime: the app image adds DejaVu fonts for board captions. Migrations `20261129000000_look_images` and `20261129000100_vertex_catalog`.
+
+**Setup before first use:**
+
+1. **Billing (blocker):** Vertex answers "Access requires an eligible paid billing account" for the Gemini models on the current free-trial billing account. Upgrade it to a paid account (Google Cloud console › Billing › Overview › Activate full account / Upgrade). Remaining credits keep being used first.
+2. Create a JSON key for `gcu-vertex@gyan-cinematic-universe-516107.iam.gserviceaccount.com` (Vertex AI User only) and paste it, or choose the file, in Settings › Providers › Google Cloud (Vertex AI). Never commit it or put it in `.env`.
+3. Enter prices in Settings › Providers › Models for `gemini-3.1-flash-image` (and its image output price) and the reviewer model, so cost per final image is exact.
+4. Deploy the branch to the VM (`migrate` applies the two migrations), open a locked project, and run the sample plan end to end.
+
 ## 12. Open decisions (use these defaults until told otherwise)
 
 | Decision | Default for now |
