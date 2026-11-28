@@ -101,8 +101,15 @@ function ProviderCard({
     e.preventDefault();
     const key = secret.trim();
     const address = url.trim();
-    if (meta.kind === 'key' && !key) {
-      connect.setError(new ApiError({ status: 422, code: 'api_key_required', title: 'Paste the API key first' }));
+    if (meta.kind !== 'url' && !key) {
+      connect.setError(
+        new ApiError({
+          status: 422,
+          code: 'api_key_required',
+          title:
+            meta.kind === 'json' ? 'Paste or choose the service account key file first' : 'Paste the API key first',
+        }),
+      );
       return;
     }
     if (meta.kind === 'url' && !/^https?:\/\/\S+$/.test(address)) {
@@ -111,7 +118,7 @@ function ProviderCard({
       );
       return;
     }
-    const body = meta.kind === 'key' ? { apiKey: key } : { baseUrl: address, ...(key ? { apiKey: key } : {}) };
+    const body = meta.kind !== 'url' ? { apiKey: key } : { baseUrl: address, ...(key ? { apiKey: key } : {}) };
     const res = await connect.run((idempotencyKey) => settingsApi.connect(view.provider, body, { idempotencyKey }));
     if (!res) return;
     // The key leaves the page as soon as it is stored; only its last 4 characters ever come back.
@@ -211,6 +218,37 @@ function ProviderCard({
                 setUrl(e.target.value);
               }}
             />
+          ) : meta.kind === 'json' ? (
+            <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <textarea
+                className="textarea mono"
+                rows={4}
+                autoComplete="off"
+                spellCheck={false}
+                value={secret}
+                placeholder={`Paste ${meta.hint}`}
+                aria-label={`${meta.name} service account key`}
+                onChange={(e) => {
+                  connect.forget();
+                  setSecret(e.target.value);
+                }}
+              />
+              <label className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start' }}>
+                Choose key file (.json)
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    connect.forget();
+                    void file.text().then(setSecret);
+                  }}
+                />
+              </label>
+            </div>
           ) : (
             <input
               className="input"
@@ -250,7 +288,9 @@ function ProviderCard({
         <p className="hint">
           {meta.kind === 'url'
             ? 'No key needed. The server must be reachable from our workers.'
-            : 'Stored encrypted. We only ever show the last 4 characters.'}
+            : meta.kind === 'json'
+              ? 'Stored encrypted and never shown again; we show only the end of the key’s ID. Billing goes to the key’s own Google Cloud project.'
+              : 'Stored encrypted. We only ever show the last 4 characters.'}
         </p>
         {replacing && (
           <div>
@@ -436,6 +476,19 @@ function ModelRow({ model: m, onSaved }: { model: ModelView; onSaved: () => void
               label={`${m.modelId} output price per million tokens`}
               onSaved={onSaved}
             />
+            {m.capabilities.includes('image') && (
+              <>
+                <span className="hint" style={{ display: 'block', marginTop: 6 }}>
+                  Image output $ / 1M tokens
+                </span>
+                <PriceInput
+                  model={m}
+                  field="priceImageOutPerMTok"
+                  label={`${m.modelId} image output price per million tokens`}
+                  onSaved={onSaved}
+                />
+              </>
+            )}
           </td>
         </>
       )}
@@ -460,7 +513,7 @@ function PriceInput({
   onSaved,
 }: {
   model: ModelView;
-  field: 'priceInPerMTok' | 'priceOutPerMTok';
+  field: 'priceInPerMTok' | 'priceOutPerMTok' | 'priceImageOutPerMTok';
   label: string;
   onSaved: () => void;
 }) {

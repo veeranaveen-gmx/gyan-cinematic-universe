@@ -15,6 +15,7 @@ function model(id: string, p: Partial<ModelView>): ModelView {
     priceCachedInPerMTok: null,
     priceOutPerMTok: null,
     gpuSecondPrice: null,
+    priceImageOutPerMTok: null,
     enabled: true,
     unpriced: true,
     scope: 'workspace',
@@ -38,6 +39,9 @@ const empty: Record<AgentRole, RolePick> = {
   planner: none,
   extractor: none,
   transcriber: none,
+  storyboarder: none,
+  illustrator: none,
+  vision_reviewer: none,
 };
 
 describe('roleProblems', () => {

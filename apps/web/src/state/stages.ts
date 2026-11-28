@@ -6,12 +6,23 @@ export const STEPS = [
   { id: 'intent', label: 'Intent' },
   { id: 'plan', label: 'Shot plan' },
   { id: 'export', label: 'Export' },
+  { id: 'look', label: 'Look' },
 ] as const;
 
 export type StepId = (typeof STEPS)[number]['id'];
 
 /** Every step has a screen. Kept as a set so a step can be switched off while its screen is unavailable. */
-export const AVAILABLE_STEPS: ReadonlySet<StepId> = new Set<StepId>(['input', 'story', 'intent', 'plan', 'export']);
+export const AVAILABLE_STEPS: ReadonlySet<StepId> = new Set<StepId>([
+  'input',
+  'story',
+  'intent',
+  'plan',
+  'export',
+  'look',
+]);
+
+/** Steps after the plan is locked (Track 02 onwards): open once the plan is locked, done by their own progress. */
+const AFTER_LOCK: ReadonlySet<StepId> = new Set<StepId>(['look']);
 
 export function isStepId(s: string): s is StepId {
   return STEPS.some((step) => step.id === s);
@@ -67,12 +78,14 @@ export function stepViews(
   const reached = project ? reachedStep(project.stage, project.approvedStoryVersion ?? null) : 0;
   const completed = project?.stage === 'COMPLETED';
   return STEPS.map((s, index) => {
-    const done = project !== null && (index < reached || (completed && index === reached));
+    const afterLock = AFTER_LOCK.has(s.id);
+    const done = project !== null && !afterLock && (index < reached || (completed && index === reached));
     const status: StepStatus = s.id === screen ? 'current' : done ? 'done' : '';
     let reason: string | null = null;
     if (!AVAILABLE_STEPS.has(s.id)) reason = 'Not available yet';
     else if (!project && s.id !== 'input') reason = 'Start the project first';
-    else if (index > reached) reason = 'Finish the earlier steps first';
+    else if (afterLock && project && !isLocked(project.stage)) reason = 'Approve the shot plan first';
+    else if (!afterLock && index > reached) reason = 'Finish the earlier steps first';
     return { id: s.id, label: s.label, index, status, disabled: reason !== null && status !== 'current', reason };
   });
 }

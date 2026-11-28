@@ -77,6 +77,8 @@ export interface ModelView {
   priceCachedInPerMTok: number | null;
   priceOutPerMTok: number | null;
   gpuSecondPrice: number | null;
+  /** Image output tokens, for models that draw (Gemini image models: about 1,120 tokens per image). */
+  priceImageOutPerMTok: number | null;
   enabled: boolean;
   unpriced: boolean;
   scope: 'platform' | 'workspace';
@@ -93,6 +95,7 @@ export interface ModelPatch {
   priceCachedInPerMTok?: number | null;
   priceOutPerMTok?: number | null;
   gpuSecondPrice?: number | null;
+  priceImageOutPerMTok?: number | null;
 }
 
 export interface CallParamsView {
