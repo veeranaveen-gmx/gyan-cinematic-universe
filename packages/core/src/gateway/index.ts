@@ -14,10 +14,12 @@ export { ollamaAdapter, ollamaCapabilities } from './adapters/ollama.js';
 export {
   vertexAdapter,
   parseServiceAccountKey,
+  parseVertexCredential,
   vertexKeyLabel,
   vertexEndpoint,
   clearVertexTokens,
   type ServiceAccountKey,
+  type VertexCredential,
 } from './adapters/vertex.js';
 export { googleCapabilities } from './adapters/google.js';
 

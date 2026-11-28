@@ -5,7 +5,14 @@ import { GatewayError } from '../errors.js';
 import type { ProviderConnection } from '../types.js';
 import { geminiAdapter } from './gemini.js';
 import { googleCapabilities } from './google.js';
-import { clearVertexTokens, parseServiceAccountKey, vertexAdapter, vertexEndpoint, vertexKeyLabel } from './vertex.js';
+import {
+  clearVertexTokens,
+  parseServiceAccountKey,
+  parseVertexCredential,
+  vertexAdapter,
+  vertexEndpoint,
+  vertexKeyLabel,
+} from './vertex.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -41,7 +48,7 @@ describe('vertex key handling', () => {
     });
     expect(() => parseServiceAccountKey('sk-not-json')).toThrow(/service account JSON key/);
     expect(() => parseServiceAccountKey(JSON.stringify({ type: 'authorized_user' }))).toThrow(GatewayError);
-    expect(() => parseServiceAccountKey(null)).toThrow(/no service account key/);
+    expect(() => parseServiceAccountKey(null)).toThrow(/no sign-in is saved/);
     expect(vertexKeyLabel(keyFile)).toBe('6789');
   });
 
@@ -243,5 +250,74 @@ describe('google capabilities', () => {
     );
     expect(JSON.parse(String(s.calls[0]?.init.body))).not.toHaveProperty('systemInstruction');
     expect(out.usage).toMatchObject({ imageOutputTokens: 1120, images: 1 });
+  });
+});
+
+describe('vertex keyless sign-in', () => {
+  const ok = () =>
+    json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'ok' }] } }], usageMetadata: {} });
+  const req = {
+    model: 'gemini-3.1-pro-preview',
+    system: 's',
+    messages: [{ role: 'user' as const, content: 'hi' }],
+    params: { maxOutputTokens: 16 },
+    signal: AbortSignal.timeout(5000),
+  };
+
+  it('accepts the server identity, a key file, or application default credentials, and labels each without secrets', () => {
+    expect(parseVertexCredential('{"type":"vm_service_account"}')).toEqual({ kind: 'vm', projectId: null });
+    expect(vertexKeyLabel('{"type":"vm_service_account"}')).toBe('host');
+    const adc = JSON.stringify({
+      type: 'authorized_user',
+      client_id: 'cid',
+      client_secret: 'cs',
+      refresh_token: 'rt',
+      quota_project_id: 'p1',
+    });
+    expect(parseVertexCredential(adc)).toMatchObject({ kind: 'authorized_user', projectId: 'p1' });
+    expect(vertexKeyLabel(adc)).toBe('user');
+    // Application default credentials without a project cannot bill anything.
+    expect(() =>
+      parseVertexCredential(
+        JSON.stringify({ type: 'authorized_user', client_id: 'a', client_secret: 'b', refresh_token: 'c' }),
+      ),
+    ).toThrow(/project/);
+  });
+
+  it('uses the VM identity from the fixed metadata address, and the VM project for billing', async () => {
+    const s = stub([
+      json({ access_token: 'ya29.vm', expires_in: 3599, token_type: 'Bearer' }),
+      new Response('gcu-vm-project', { status: 200 }),
+      ok(),
+    ]);
+    await vertexAdapter.generate({ apiKey: '{"type":"vm_service_account"}', baseUrl: null }, req);
+    expect(s.calls[0]?.url).toBe(
+      'http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token?scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform',
+    );
+    expect((s.calls[0]?.init.headers as Record<string, string>)['Metadata-Flavor']).toBe('Google');
+    expect(s.calls[2]?.url).toContain('/projects/gcu-vm-project/locations/global/');
+    expect((s.calls[2]?.init.headers as Record<string, string>).authorization).toBe('Bearer ya29.vm');
+  });
+
+  it('explains plainly when the server has no Google Cloud identity', async () => {
+    stub([new Error('connect ECONNREFUSED 169.254.169.254:80')]);
+    await expect(
+      vertexAdapter.generate({ apiKey: '{"type":"vm_service_account"}', baseUrl: null }, req),
+    ).rejects.toMatchObject({ kind: 'auth', message: expect.stringContaining('no Google Cloud identity') });
+  });
+
+  it('refreshes application default credentials at Google’s token endpoint only', async () => {
+    const s = stub([json({ access_token: 'ya29.user', expires_in: 3600 }), ok()]);
+    const adc = JSON.stringify({
+      type: 'authorized_user',
+      client_id: 'cid',
+      client_secret: 'cs',
+      refresh_token: 'rt',
+      quota_project_id: 'p1',
+    });
+    await vertexAdapter.generate({ apiKey: adc, baseUrl: null }, req);
+    expect(s.calls[0]?.url).toBe('https://oauth2.googleapis.com/token');
+    expect(new URLSearchParams(String(s.calls[0]?.init.body)).get('grant_type')).toBe('refresh_token');
+    expect(s.calls[1]?.url).toContain('/projects/p1/');
   });
 });

@@ -23,60 +23,97 @@ import {
 import { http, trimSlash } from './http.js';
 
 /**
- * Gemini on Vertex AI, billed to the workspace's own Google Cloud project. The saved "key" is a service account's
- * JSON key (role: Vertex AI User only); it is exchanged for a short-lived access token, cached per process.
- * The base URL is optional: a regional endpoint (https://us-central1-aiplatform.googleapis.com) pins the region,
- * otherwise the global endpoint serves every model.
+ * Gemini on Vertex AI, billed to the workspace's own Google Cloud project. Three ways to sign in, all exchanged for
+ * short-lived access tokens cached per process:
+ *
+ *   - `{"type":"vm_service_account"}`: no secret at all. The server's own Google identity (the service account
+ *     attached to the Compute Engine VM, role Vertex AI User) answers from the metadata server. Recommended, and the
+ *     only choice where an organisation policy forbids service account keys.
+ *   - a service account JSON key (`"type":"service_account"`), signed into a JWT bearer grant;
+ *   - a user's application default credentials (`"type":"authorized_user"`, from `gcloud auth application-default
+ *     login`), for local development; it needs `project_id` or `quota_project_id`.
+ *
+ * Only Google's fixed token addresses are ever called for sign-in, whatever a pasted file says. The base URL is
+ * optional: a regional endpoint (https://us-central1-aiplatform.googleapis.com) pins the region, otherwise the global
+ * endpoint serves every model.
  */
 
 const GLOBAL_HOST = 'https://aiplatform.googleapis.com';
-/** Only Google's own token endpoint is trusted, whatever the pasted key file says. */
 const TOKEN_URI = 'https://oauth2.googleapis.com/token';
+/**
+ * The Compute Engine metadata server. The network guard refuses metadata addresses for every address a person can
+ * configure; this one is a constant in code, used only to fetch the VM's own access token and project ID.
+ */
+const METADATA = 'http://169.254.169.254/computeMetadata/v1';
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 /** Tokens last an hour; refresh with five minutes to spare. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
 const MAX_CACHED_TOKENS = 100;
 
-export interface ServiceAccountKey {
-  clientEmail: string;
-  privateKey: string;
-  privateKeyId: string;
-  projectId: string;
-}
+export type VertexCredential =
+  | { kind: 'service_account'; clientEmail: string; privateKey: string; privateKeyId: string; projectId: string }
+  | { kind: 'authorized_user'; clientId: string; clientSecret: string; refreshToken: string; projectId: string }
+  | { kind: 'vm'; projectId: string | null };
+
+/** Kept for callers that only accept key files. */
+export type ServiceAccountKey = Extract<VertexCredential, { kind: 'service_account' }>;
 
 const REGION_HOST = /^https:\/\/([a-z0-9-]+)-aiplatform\.googleapis\.com$/;
 
-/** Reads a pasted service account key. Throws `auth` with a plain reason when it is not one. */
-export function parseServiceAccountKey(text: string | null): ServiceAccountKey {
-  if (!text)
-    throw new GatewayError('not_configured', 'no service account key is saved for Vertex AI', { provider: 'vertex' });
+const SHAPES =
+  'Vertex AI takes {"type":"vm_service_account"} (the server\'s own Google identity), a service account JSON key, or application default credentials with a project ID';
+
+/** Reads what was saved for Vertex AI. Throws `auth` with a plain reason when it is none of the accepted shapes. */
+export function parseVertexCredential(text: string | null): VertexCredential {
+  if (!text) throw new GatewayError('not_configured', 'no sign-in is saved for Vertex AI', { provider: 'vertex' });
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new GatewayError('auth', 'the Vertex AI key must be a service account JSON key file', { provider: 'vertex' });
+    throw new GatewayError('auth', SHAPES, { provider: 'vertex' });
   }
-  const str = (k: string) => (typeof json[k] === 'string' ? (json[k] as string) : '');
-  if (json.type !== 'service_account' || !str('client_email') || !str('private_key') || !str('project_id')) {
-    throw new GatewayError(
-      'auth',
-      'the Vertex AI key must be a service account JSON key (type, client_email, private_key and project_id)',
-      { provider: 'vertex' },
-    );
+  const str = (k: string) => (typeof json[k] === 'string' ? (json[k] as string).trim() : '');
+  if (json.type === 'vm_service_account') return { kind: 'vm', projectId: str('project_id') || null };
+  if (json.type === 'service_account' && str('client_email') && str('private_key') && str('project_id')) {
+    return {
+      kind: 'service_account',
+      clientEmail: str('client_email'),
+      privateKey: str('private_key'),
+      privateKeyId: str('private_key_id'),
+      projectId: str('project_id'),
+    };
   }
-  return {
-    clientEmail: str('client_email'),
-    privateKey: str('private_key'),
-    privateKeyId: str('private_key_id'),
-    projectId: str('project_id'),
-  };
+  const project = str('project_id') || str('quota_project_id');
+  if (json.type === 'authorized_user' && str('client_id') && str('client_secret') && str('refresh_token') && project) {
+    return {
+      kind: 'authorized_user',
+      clientId: str('client_id'),
+      clientSecret: str('client_secret'),
+      refreshToken: str('refresh_token'),
+      projectId: project,
+    };
+  }
+  throw new GatewayError('auth', SHAPES, { provider: 'vertex' });
 }
 
-/** What Settings shows instead of the key: the last characters of the key's own ID, never part of the secret. */
+/** A service account JSON key only (tests and callers that need the key's fields). */
+export function parseServiceAccountKey(text: string | null): ServiceAccountKey {
+  const c = parseVertexCredential(text);
+  if (c.kind !== 'service_account') {
+    throw new GatewayError('auth', 'this is not a service account JSON key', { provider: 'vertex' });
+  }
+  return c;
+}
+
+/**
+ * What Settings shows instead of the secret (always 4 characters): the end of a key's own ID, "user" for application
+ * default credentials, "host" for the server's own identity.
+ */
 export function vertexKeyLabel(text: string): string {
-  const key = parseServiceAccountKey(text);
-  const id = key.privateKeyId || createHash('sha256').update(key.clientEmail).digest('hex');
-  return id.slice(-4);
+  const c = parseVertexCredential(text);
+  if (c.kind === 'vm') return 'host';
+  if (c.kind === 'authorized_user') return 'user';
+  return (c.privateKeyId || createHash('sha256').update(c.clientEmail).digest('hex')).slice(-4);
 }
 
 interface Endpoint {
@@ -106,18 +143,42 @@ function base64url(input: Buffer | string): string {
 interface CachedToken {
   token: string;
   expiresAt: number;
+  /** The VM's project, read from the metadata server along with the token. */
+  projectId?: string;
 }
 
 const tokens = new Map<string, CachedToken>();
 const pending = new Map<string, Promise<CachedToken>>();
 
-function cacheKey(key: ServiceAccountKey): string {
-  // The private key itself is hashed, so a replaced key never reuses the old key's token.
-  return createHash('sha256').update(key.clientEmail).update('\0').update(key.privateKey).digest('hex');
+function cacheKey(c: VertexCredential): string {
+  // Secrets are hashed, so a replaced key or login never reuses the old one's token.
+  const h = createHash('sha256').update(c.kind);
+  if (c.kind === 'service_account') h.update(c.clientEmail).update('\0').update(c.privateKey);
+  if (c.kind === 'authorized_user') h.update(c.clientId).update('\0').update(c.refreshToken);
+  return h.digest('hex');
+}
+
+/** Google answers a bad, revoked or expired credential with 400 invalid_grant: a sign-in problem, not a bad request. */
+const authClassify = (status: number) => (status === 400 || status === 401 ? ('auth' as const) : undefined);
+
+async function tokenGrant(form: URLSearchParams, signal: AbortSignal): Promise<CachedToken> {
+  const { data } = await http<{ access_token?: string; expires_in?: number }>({
+    provider: 'vertex',
+    model: '*',
+    url: TOKEN_URI,
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: form.toString(),
+    signal,
+    classify: authClassify,
+  });
+  if (!data.access_token) {
+    throw new GatewayError('auth', 'Google did not issue an access token for this sign-in', { provider: 'vertex' });
+  }
+  return { token: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 };
 }
 
 /** Signs a JWT with the service account's key and trades it for an access token (RFC 7523). */
-async function fetchToken(key: ServiceAccountKey, signal: AbortSignal): Promise<CachedToken> {
+async function serviceAccountToken(key: ServiceAccountKey, signal: AbortSignal): Promise<CachedToken> {
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(
     JSON.stringify({ alg: 'RS256', typ: 'JWT', ...(key.privateKeyId ? { kid: key.privateKeyId } : {}) }),
@@ -133,42 +194,87 @@ async function fetchToken(key: ServiceAccountKey, signal: AbortSignal): Promise<
       provider: 'vertex',
     });
   }
-  const form = new URLSearchParams({
-    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-    assertion: `${header}.${claims}.${signature}`,
-  });
-  const { data } = await http<{ access_token?: string; expires_in?: number }>({
-    provider: 'vertex',
-    model: '*',
-    url: TOKEN_URI,
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
+  return tokenGrant(
+    new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${header}.${claims}.${signature}`,
+    }),
     signal,
-    // Google answers a bad or revoked key with 400 invalid_grant; that is a key problem, not a bad request.
-    classify: (status) => (status === 400 || status === 401 ? 'auth' : undefined),
-  });
-  if (!data.access_token) {
-    throw new GatewayError('auth', 'Google did not issue an access token for this service account', {
-      provider: 'vertex',
-    });
-  }
-  return { token: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 };
+  );
 }
 
-export async function vertexAccessToken(key: ServiceAccountKey, signal: AbortSignal): Promise<string> {
-  const id = cacheKey(key);
+/** The VM's own identity from the metadata server; refused with a plain reason when not on Google Cloud. */
+async function vmToken(signal: AbortSignal): Promise<CachedToken> {
+  const get = async (path: string): Promise<Response> => {
+    try {
+      // Plain fetch on purpose (see METADATA): a fixed address, never one a person configured.
+      return await fetch(`${METADATA}${path}`, {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        redirect: 'error',
+      });
+    } catch {
+      throw new GatewayError(
+        'auth',
+        'this server has no Google Cloud identity: run it on a VM with a service account attached, or save a key',
+        { provider: 'vertex' },
+      );
+    }
+  };
+  const res = await get(`/instance/service-accounts/default/token?scopes=${encodeURIComponent(SCOPE)}`);
+  if (!res.ok) {
+    throw new GatewayError(
+      'auth',
+      `the VM's service account could not get a token (${res.status}); attach one with the cloud-platform scope`,
+      { provider: 'vertex' },
+    );
+  }
+  const body = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!body.access_token) throw new GatewayError('auth', 'the VM returned no access token', { provider: 'vertex' });
+  const project = await get('/project/project-id');
+  return {
+    token: body.access_token,
+    expiresAt: Date.now() + (body.expires_in ?? 300) * 1000,
+    projectId: project.ok ? (await project.text()).trim() : undefined,
+  };
+}
+
+function fetchToken(c: VertexCredential, signal: AbortSignal): Promise<CachedToken> {
+  if (c.kind === 'service_account') return serviceAccountToken(c, signal);
+  if (c.kind === 'authorized_user') {
+    return tokenGrant(
+      new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: c.clientId,
+        client_secret: c.clientSecret,
+        refresh_token: c.refreshToken,
+      }),
+      signal,
+    );
+  }
+  return vmToken(signal);
+}
+
+async function cachedToken(c: VertexCredential, signal: AbortSignal): Promise<CachedToken> {
+  const id = cacheKey(c);
   const cached = tokens.get(id);
-  if (cached && cached.expiresAt - REFRESH_MARGIN_MS > Date.now()) return cached.token;
+  // Metadata tokens are refreshed by the VM itself well before expiry; ask again once inside the margin.
+  if (cached && cached.expiresAt - REFRESH_MARGIN_MS > Date.now()) return cached;
   let inflight = pending.get(id);
   if (!inflight) {
     // Concurrent calls share one token request.
-    inflight = fetchToken(key, signal).finally(() => pending.delete(id));
+    inflight = fetchToken(c, signal).finally(() => pending.delete(id));
     pending.set(id, inflight);
   }
   const fresh = await inflight;
   if (tokens.size >= MAX_CACHED_TOKENS) tokens.clear();
   tokens.set(id, fresh);
-  return fresh.token;
+  return fresh;
+}
+
+/** An access token for a service account key (kept for tests and scripts). */
+export async function vertexAccessToken(key: ServiceAccountKey, signal: AbortSignal): Promise<string> {
+  return (await cachedToken(key, signal)).token;
 }
 
 /** Test hook: forget every cached token. */
@@ -180,11 +286,17 @@ export function clearVertexTokens(): void {
 async function authHeaders(
   conn: ProviderConnection,
   signal: AbortSignal,
-): Promise<{ key: ServiceAccountKey; headers: Record<string, string> }> {
-  const key = parseServiceAccountKey(conn.apiKey);
-  const token = await vertexAccessToken(key, signal);
-  // Bills quota and usage to the key's own project.
-  return { key, headers: { authorization: `Bearer ${token}`, 'x-goog-user-project': key.projectId } };
+): Promise<{ projectId: string; headers: Record<string, string> }> {
+  const c = parseVertexCredential(conn.apiKey);
+  const t = await cachedToken(c, signal);
+  const projectId = (c.kind === 'vm' ? (c.projectId ?? t.projectId) : c.projectId) ?? '';
+  if (!projectId) {
+    throw new GatewayError('auth', 'the Google Cloud project could not be found for this sign-in', {
+      provider: 'vertex',
+    });
+  }
+  // Bills quota and usage to that project.
+  return { projectId, headers: { authorization: `Bearer ${t.token}`, 'x-goog-user-project': projectId } };
 }
 
 function modelName(model: string): string {
@@ -198,11 +310,11 @@ async function generateContent(
   signal: AbortSignal,
 ): Promise<{ data: GenerateBody; requestId: string | null }> {
   const { host, location } = vertexEndpoint(conn.baseUrl);
-  const { key, headers } = await authHeaders(conn, signal);
+  const { projectId, headers } = await authHeaders(conn, signal);
   return http<GenerateBody>({
     provider: 'vertex',
     model,
-    url: `${host}/v1/projects/${encodeURIComponent(key.projectId)}/locations/${location}/publishers/google/models/${encodeURIComponent(modelName(model))}:generateContent`,
+    url: `${host}/v1/projects/${encodeURIComponent(projectId)}/locations/${location}/publishers/google/models/${encodeURIComponent(modelName(model))}:generateContent`,
     headers,
     body,
     signal,

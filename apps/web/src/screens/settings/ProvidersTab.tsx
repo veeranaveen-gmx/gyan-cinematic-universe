@@ -233,8 +233,20 @@ function ProviderCard({
                   setSecret(e.target.value);
                 }}
               />
+              <div className="row wrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    connect.forget();
+                    setSecret('{"type":"vm_service_account"}');
+                  }}
+                >
+                  Use this server’s Google identity (no key, recommended)
+                </button>
+              </div>
               <label className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start' }}>
-                Choose key file (.json)
+                Or choose a key file (.json)
                 <input
                   type="file"
                   accept="application/json,.json"
@@ -289,7 +301,7 @@ function ProviderCard({
           {meta.kind === 'url'
             ? 'No key needed. The server must be reachable from our workers.'
             : meta.kind === 'json'
-              ? 'Stored encrypted and never shown again; we show only the end of the key’s ID. Billing goes to the key’s own Google Cloud project.'
+              ? 'With the server’s own identity there is no secret at all: the VM’s service account (Vertex AI User) signs in. A key file is stored encrypted and never shown again. Billing goes to that Google Cloud project.'
               : 'Stored encrypted. We only ever show the last 4 characters.'}
         </p>
         {replacing && (

@@ -1,6 +1,6 @@
 import {
   isGatewayError,
-  parseServiceAccountKey,
+  parseVertexCredential,
   vertexEndpoint,
   vertexKeyLabel,
   type CallContext,
@@ -310,15 +310,15 @@ export function settingsRoutes(deps: SettingsDeps) {
           422,
           'api_key_required',
           provider === 'vertex'
-            ? 'Paste the JSON key of a service account with the Vertex AI User role'
+            ? 'Choose how Vertex AI signs in: the server’s own Google identity, or a service account key'
             : `Enter your ${PROVIDER_NAMES[provider]} API key`,
         );
       }
       if (provider === 'vertex' && apiKey) {
         try {
-          parseServiceAccountKey(apiKey);
+          parseVertexCredential(apiKey);
         } catch (e) {
-          throw new HttpProblem(422, 'invalid_key', 'This is not a service account key', gatewayMessage(e).message);
+          throw new HttpProblem(422, 'invalid_key', 'Vertex AI cannot sign in with this', gatewayMessage(e).message);
         }
       }
       if (provider !== 'vertex' && apiKey && apiKey.length > 1000) {

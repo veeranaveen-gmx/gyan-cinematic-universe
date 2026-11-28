@@ -943,7 +943,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 **Architecture (same rules as the rest of this document):**
 
-- Provider `vertex` (Gemini on Vertex AI, billed to the workspace's own Google Cloud project): the saved key is a service account's JSON key with the Vertex AI User role, exchanged for short-lived tokens (token endpoint pinned to Google). The Gemini API adapter (`gemini`, API key) can draw images too.
+- Provider `vertex` (Gemini on Vertex AI, billed to the workspace's own Google Cloud project): signs in with the VM's own service account through the metadata server (no secret), a service account key, or application default credentials, always exchanged for short-lived tokens at Google's fixed addresses. The Gemini API adapter (`gemini`, API key) can draw images too.
 - Gateway: `generateImage` with the same guards, retries, failover and metering as text; capabilities `image` and `vision`; image output tokens priced by `price_image_out_per_mtok`; images counted in the usage log.
 - Roles: `storyboarder` (draft panels, default `gemini-3.1-flash-image`, $0.50 / $3 / $60 per million tokens in / text out / image out), `illustrator` (references and final images, default `gemini-3-pro-image`, $2 / $12 / $120), `vision_reviewer` (default `gemini-3.1-pro-preview`, $2 / $0.20 cached / $12). Every default ships with its price; change models or prices in Settings.
 - Agents: `art-director.md` (character, location, panel, keyframe) and `board-reviewer.md` (review), sharing the `visual-continuity` skill.
@@ -955,7 +955,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 **Setup before first use:**
 
 1. **Billing:** Gemini on Vertex needs a paid (upgraded) billing account; on a free trial every model answers "Access requires an eligible paid billing account". Upgraded 28 Nov 2026; remaining credits are used first. Some Flash text models were still refused right after the upgrade, which is why the reviewer default is `gemini-3.1-pro-preview`.
-2. Create a JSON key for `gcu-vertex@gyan-cinematic-universe-516107.iam.gserviceaccount.com` (Vertex AI User only) and paste it, or choose the file, in Settings › Providers › Google Cloud (Vertex AI). Never commit it or put it in `.env`.
+2. **Sign-in without a key (decided 28 Nov 2026):** the organisation policy `iam.disableServiceAccountKeyCreation` forbids key files, so the VM runs as `gcu-vertex@gyan-cinematic-universe-516107.iam.gserviceaccount.com` (Vertex AI User only, scope cloud-platform) and the app gets short-lived tokens from the metadata server. In Settings › Providers › Google Cloud (Vertex AI) choose "Use this server’s Google identity" (it saves `{"type":"vm_service_account"}`, no secret). Locally, `gcloud auth application-default login` produces an `authorized_user` file that works too (add `quota_project_id`). A service account key file is still accepted where a policy allows one.
 3. Check the prices in Settings › Providers › Models (every default model ships priced; adjust if Google's rates change).
 4. Deploy the branch to the VM (`migrate` applies the two migrations), open a locked project, and run the sample plan end to end.
 

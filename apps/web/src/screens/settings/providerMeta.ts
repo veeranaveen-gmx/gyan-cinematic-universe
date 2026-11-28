@@ -14,7 +14,7 @@ export const PROVIDER_META: Record<
     name: 'Google Cloud (Vertex AI)',
     mono: 'Vx',
     kind: 'json',
-    hint: 'the JSON key of a service account with the Vertex AI User role',
+    hint: '{"type":"vm_service_account"}, or a service account JSON key',
   },
 };
 
