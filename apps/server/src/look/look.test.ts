@@ -132,7 +132,11 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
       if (!images.length && !boards.length) return;
     }
   };
-  const view = async () => (await call<LookView>('GET', base())).body;
+  const view = async () => {
+    const r = await call<LookView>('GET', base());
+    if (r.status !== 200) throw new Error(`GET look ${r.status}: ${JSON.stringify(r.body)}`);
+    return r.body;
+  };
 
   beforeAll(async () => {
     db = createDb(url!);
@@ -362,7 +366,7 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
     v = await view();
     expect(v.cost.approvedFinals).toBe(s1Shots.length);
     expect(v.cost.perApprovedFinal).toBeGreaterThan(0);
-    expect(v.cost.unpriced).toBe(true); // the draft image and review models have no price yet
+    expect(v.cost.unpriced).toBe(false); // every default model ships with its price
 
     // Export: the sample pack's layout, approved images only, review notes and the usage log.
     const exp = await call<LookExportView>('POST', `${base()}/export`, {});

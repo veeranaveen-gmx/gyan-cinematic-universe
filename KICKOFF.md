@@ -945,7 +945,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 - Provider `vertex` (Gemini on Vertex AI, billed to the workspace's own Google Cloud project): the saved key is a service account's JSON key with the Vertex AI User role, exchanged for short-lived tokens (token endpoint pinned to Google). The Gemini API adapter (`gemini`, API key) can draw images too.
 - Gateway: `generateImage` with the same guards, retries, failover and metering as text; capabilities `image` and `vision`; image output tokens priced by `price_image_out_per_mtok`; images counted in the usage log.
-- Roles: `storyboarder` (draft panels, default `gemini-3.1-flash-image`), `illustrator` (references and final images, default `gemini-3-pro-image`, priced $2 / $12 / $120 per million tokens), `vision_reviewer` (default `gemini-3.8-flash`). Changeable in Settings › Model for each job; the unpriced ones show "No price yet" until a price is entered.
+- Roles: `storyboarder` (draft panels, default `gemini-3.1-flash-image`, $0.50 / $3 / $60 per million tokens in / text out / image out), `illustrator` (references and final images, default `gemini-3-pro-image`, $2 / $12 / $120), `vision_reviewer` (default `gemini-3.1-pro-preview`, $2 / $0.20 cached / $12). Every default ships with its price; change models or prices in Settings.
 - Agents: `art-director.md` (character, location, panel, keyframe) and `board-reviewer.md` (review), sharing the `visual-continuity` skill.
 - Data: `look_images`, one row per version of one image (character, location, panel, board, keyframe), with status, S3 key, prompt, references, review, cost. `projects.look` holds the plan version, art direction and draft quality.
 - Jobs: `look.image.v1` (one per image version) and `look.board.v1` (compose and review a scene), 15-minute expiry. A failure after the retries marks that one image "Needs you" with a Try again button; it never blocks the project.
@@ -954,9 +954,9 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 **Setup before first use:**
 
-1. **Billing (blocker):** Vertex answers "Access requires an eligible paid billing account" for the Gemini models on the current free-trial billing account. Upgrade it to a paid account (Google Cloud console › Billing › Overview › Activate full account / Upgrade). Remaining credits keep being used first.
+1. **Billing:** Gemini on Vertex needs a paid (upgraded) billing account; on a free trial every model answers "Access requires an eligible paid billing account". Upgraded 28 Nov 2026; remaining credits are used first. Some Flash text models were still refused right after the upgrade, which is why the reviewer default is `gemini-3.1-pro-preview`.
 2. Create a JSON key for `gcu-vertex@gyan-cinematic-universe-516107.iam.gserviceaccount.com` (Vertex AI User only) and paste it, or choose the file, in Settings › Providers › Google Cloud (Vertex AI). Never commit it or put it in `.env`.
-3. Enter prices in Settings › Providers › Models for `gemini-3.1-flash-image` (and its image output price) and the reviewer model, so cost per final image is exact.
+3. Check the prices in Settings › Providers › Models (every default model ships priced; adjust if Google's rates change).
 4. Deploy the branch to the VM (`migrate` applies the two migrations), open a locked project, and run the sample plan end to end.
 
 ## 12. Open decisions (use these defaults until told otherwise)

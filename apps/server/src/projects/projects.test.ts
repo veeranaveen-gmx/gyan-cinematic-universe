@@ -775,7 +775,9 @@ describe.skipIf(!url)('projects API (database)', () => {
     expect(await db.document.count({ where: { projectId: id } })).toBe(1);
 
     const usage = await get<UsageReport>(`/v1/projects/${id}/usage`);
-    expect(usage.totals).toMatchObject({ shots: plan.stats.shots, unpriced: true });
+    // gpt-6.2-sol ships with its price, so every call in this flow is priced.
+    expect(usage.totals).toMatchObject({ shots: plan.stats.shots, unpriced: false });
+    expect(usage.totals.costUsd).toBeGreaterThan(0);
     expect(usage.totals.calls).toBeGreaterThan(5);
     expect(usage.rows.filter((r) => r.code).map((r) => r.step)).toEqual(
       expect.arrayContaining(['split_story', 'quality_gates', 'render_pdf']),

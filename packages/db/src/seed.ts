@@ -9,9 +9,16 @@ import type { AgentRole, Capability } from '@gcu/shared';
 import type { Db } from './client.js';
 import { DEFAULT_OWNER_ID, DEFAULT_TENANT_ID } from './workspace.js';
 
-/** Global models seeded for the OpenAI key that exists today. Prices are entered in Settings. */
-const SEED_MODELS: { modelId: string; capabilities: Capability[] }[] = [
-  { modelId: 'gpt-6.2-sol', capabilities: ['text', 'json'] },
+/**
+ * Global models seeded for the OpenAI key that exists today, with their published prices (USD per million tokens);
+ * a workspace can override them in Settings. gpt-transcribe is billed per minute and has no token price.
+ */
+const SEED_MODELS: {
+  modelId: string;
+  capabilities: Capability[];
+  price?: { in: number; cachedIn: number; out: number };
+}[] = [
+  { modelId: 'gpt-6.2-sol', capabilities: ['text', 'json'], price: { in: 2, cachedIn: 0.1, out: 10 } },
   { modelId: 'gpt-transcribe', capabilities: ['audio'] },
 ];
 
@@ -73,7 +80,16 @@ export async function seedDatabase(db: Db): Promise<SeedSummary> {
         });
         const row =
           existing ??
-          (await tx.model.create({ data: { provider: 'openai', modelId: m.modelId, capabilities: m.capabilities } }));
+          (await tx.model.create({
+            data: {
+              provider: 'openai',
+              modelId: m.modelId,
+              capabilities: m.capabilities,
+              ...(m.price
+                ? { priceInPerMtok: m.price.in, priceCachedInPerMtok: m.price.cachedIn, priceOutPerMtok: m.price.out }
+                : {}),
+            },
+          }));
         modelIds.set(m.modelId, row.id);
       }
 
