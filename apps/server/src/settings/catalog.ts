@@ -22,11 +22,26 @@ export async function effectiveModels(db: Db, tenantId: string): Promise<ModelRo
     orderBy: [{ provider: 'asc' }, { modelId: 'asc' }],
   });
   const byKey = new Map<string, ModelRow>();
+  const global = new Map<string, ModelRow>();
   for (const row of rows) {
+    if (row.tenantId === null) global.set(modelKey(row), row);
     const existing = byKey.get(modelKey(row));
     if (!existing || (existing.tenantId === null && row.tenantId !== null)) byKey.set(modelKey(row), row);
   }
-  return [...byKey.values()];
+  // A workspace copy (found by discovery before the catalogue listed the model) keeps the catalogue's prices for any
+  // price it does not set itself, so its calls are never counted as unpriced.
+  return [...byKey.values()].map((row) => {
+    const g = row.tenantId === null ? undefined : global.get(modelKey(row));
+    if (!g) return row;
+    return {
+      ...row,
+      priceInPerMtok: row.priceInPerMtok ?? g.priceInPerMtok,
+      priceCachedInPerMtok: row.priceCachedInPerMtok ?? g.priceCachedInPerMtok,
+      priceOutPerMtok: row.priceOutPerMtok ?? g.priceOutPerMtok,
+      priceImageOutPerMtok: row.priceImageOutPerMtok ?? g.priceImageOutPerMtok,
+      gpuSecondPrice: row.gpuSecondPrice ?? g.gpuSecondPrice,
+    };
+  });
 }
 
 export async function effectiveProfiles(db: Db, tenantId: string): Promise<Map<AgentRole, ProfileRow>> {
