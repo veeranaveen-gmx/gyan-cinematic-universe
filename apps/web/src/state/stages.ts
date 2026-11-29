@@ -7,6 +7,7 @@ export const STEPS = [
   { id: 'plan', label: 'Shot plan' },
   { id: 'export', label: 'Export' },
   { id: 'look', label: 'Look' },
+  { id: 'voice', label: 'Voice' },
 ] as const;
 
 export type StepId = (typeof STEPS)[number]['id'];
@@ -19,10 +20,11 @@ export const AVAILABLE_STEPS: ReadonlySet<StepId> = new Set<StepId>([
   'plan',
   'export',
   'look',
+  'voice',
 ]);
 
 /** Steps after the plan is locked (Track 02 onwards): open once the plan is locked, done by their own progress. */
-const AFTER_LOCK: ReadonlySet<StepId> = new Set<StepId>(['look']);
+const AFTER_LOCK: ReadonlySet<StepId> = new Set<StepId>(['look', 'voice']);
 
 export function isStepId(s: string): s is StepId {
   return STEPS.some((step) => step.id === s);

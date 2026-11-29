@@ -6,6 +6,7 @@ import { QUEUES, type ProjectJob } from './jobs/queue.js';
 import type { Logger } from './logger.js';
 import type { ExportService } from './export/service.js';
 import type { LookService } from './look/service.js';
+import type { VoiceService } from './voice/service.js';
 import type { PlanService } from './projects/plan-service.js';
 import type { ProjectService } from './projects/service.js';
 
@@ -33,6 +34,7 @@ export async function startWorker(
   plans: PlanService,
   exports: ExportService,
   look: LookService,
+  voice: VoiceService,
 ): Promise<Worker> {
   await registerMaintenance(boss, db, logger);
   const handlers: Record<string, (job: ProjectJob) => Promise<void>> = {
@@ -62,6 +64,19 @@ export async function startWorker(
     });
   }
   Object.assign(handlers, lookHandlers);
+  // Track 03 voice jobs: a failure marks that one voice or line failed for a person; the rest carry on.
+  const voiceHandlers: Record<string, (job: ProjectJob) => Promise<void>> = {
+    [QUEUES.voiceCast]: (job) => voice.cast(job),
+    [QUEUES.voiceTake]: (job) => voice.audition(job),
+    [QUEUES.voiceLine]: (job) => voice.line(job),
+  };
+  for (const [name, handler] of Object.entries(voiceHandlers)) {
+    await boss.work<ProjectJob>(name, { localConcurrency: IMAGE_JOB_CONCURRENCY }, async ([job]) => {
+      if (!job) return;
+      await voice.runJob(name, job.data, job.retryCount, () => runWithSignal(job.signal, () => handler(job.data)));
+    });
+  }
+  Object.assign(handlers, voiceHandlers);
   logger.info({ queues: Object.keys(handlers) }, 'workers started');
   return {
     async stop() {

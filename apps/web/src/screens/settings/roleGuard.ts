@@ -13,6 +13,7 @@ const CAPABILITY_NAMES: Record<Capability, string> = {
   audio: 'audio input',
   image: 'image generation',
   vision: 'image input',
+  tts: 'speech generation',
 };
 
 /**

@@ -22,6 +22,7 @@ import { PrismaGatewayStore } from '../gateway/store.js';
 import type { JobQueue, ProjectJob, QueueName } from '../jobs/queue.js';
 import { createLogger } from '../logger.js';
 import { LookService } from '../look/service.js';
+import { VoiceService } from '../voice/service.js';
 import { ExportService } from '../export/service.js';
 import type { ObjectStorage } from '../storage/s3.js';
 import { PlanService } from './plan-service.js';
@@ -320,6 +321,7 @@ describe.skipIf(!url)('projects API (database)', () => {
         plans,
         exports,
         look: new LookService({ db, gateway, config: store, plans, queue, storage: null, appSecret, logger }),
+        voice: new VoiceService({ db, gateway, config: store, plans, queue, storage: null, appSecret, logger }),
         queue,
         hub: null,
         storage: null,

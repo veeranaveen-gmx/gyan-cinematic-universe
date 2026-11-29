@@ -35,6 +35,7 @@ export const CAP_LABEL: Record<Capability, string> = {
   audio: 'Audio',
   image: 'Image',
   vision: 'Vision',
+  tts: 'Speech',
 };
 
 export const ROLE_META: Record<AgentRole, { name: string; desc: string }> = {
@@ -47,4 +48,6 @@ export const ROLE_META: Record<AgentRole, { name: string; desc: string }> = {
   storyboarder: { name: 'Storyboard artist', desc: 'Draft storyboard panels' },
   illustrator: { name: 'Illustrator', desc: 'Character and location references, final shot images' },
   vision_reviewer: { name: 'Storyboard reviewer', desc: 'Checks every panel against the plan' },
+  voice_actor: { name: 'Voice actor', desc: 'Speaks every line in its character’s voice and direction' },
+  audio_reviewer: { name: 'Voice director', desc: 'Casts voices and listens to every take' },
 };

@@ -24,9 +24,13 @@ const SEED_MODELS: {
 
 /**
  * The "OpenAI only" preset (KICKOFF.md section 6) for the text and audio roles. The image roles (storyboarder,
- * illustrator, vision_reviewer) get their Vertex AI defaults from the 20261129000100_vertex_catalog migration.
+ * illustrator, vision_reviewer) and voice roles (voice_actor, audio_reviewer) get their Vertex AI defaults from the
+ * 20261129000100_vertex_catalog and 20261129020100_voice_catalog migrations.
  */
-type TextRole = Exclude<AgentRole, 'storyboarder' | 'illustrator' | 'vision_reviewer'>;
+type TextRole = Exclude<
+  AgentRole,
+  'storyboarder' | 'illustrator' | 'vision_reviewer' | 'voice_actor' | 'audio_reviewer'
+>;
 const SEED_ROLES: Record<TextRole, string> = {
   story_partner: 'gpt-6.2-sol',
   story_editor: 'gpt-6.2-sol',

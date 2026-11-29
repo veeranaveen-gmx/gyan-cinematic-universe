@@ -17,6 +17,9 @@ import type {
   ImageResult,
   ImageSize,
   ProviderAdapter,
+  SpeechResult,
+  VoiceCreated,
+  AudioInputFile,
   ProviderConnection,
   ResolvedModel,
   ResolvedProfile,
@@ -100,6 +103,17 @@ export interface ImageGenRequest {
   size: ImageSize;
 }
 
+/** One spoken line: words read exactly as written, `style` says how. */
+export interface SpeechGenRequest {
+  text: string;
+  style: string;
+  voice: string;
+}
+
+export type VoiceGenRequest = { displayName: string } & (
+  { kind: 'designed'; description: string } | { kind: 'replicated'; source: AudioInputFile; consent: AudioInputFile }
+);
+
 export interface AudioInput {
   bytes: Uint8Array;
   mimeType: string;
@@ -126,7 +140,7 @@ export interface GatewayResult<T> {
   promptVersion: string;
 }
 
-type RawResult = AdapterResult | TranscribeResult | ImageResult;
+type RawResult = AdapterResult | TranscribeResult | ImageResult | SpeechResult | VoiceCreated;
 
 interface Plan<T> {
   role: AgentRole;
@@ -144,13 +158,16 @@ interface Plan<T> {
 
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
-/** A request that shows the model images also needs a model that can read them. */
+/** A request that shows the model images (or plays it audio) also needs a model that can read (or hear) them. */
 function textNeeds(req: TextRequest, base: Capability[]): Capability[] {
-  return req.messages.some((m) => (m.images?.length ?? 0) > 0) ? [...base, 'vision'] : base;
+  const needs = [...base];
+  if (req.messages.some((m) => (m.images?.length ?? 0) > 0)) needs.push('vision');
+  if (req.messages.some((m) => (m.audio?.length ?? 0) > 0)) needs.push('audio');
+  return needs;
 }
 
 function hasImages(req: TextRequest): boolean {
-  return req.messages.some((m) => (m.images?.length ?? 0) > 0);
+  return req.messages.some((m) => (m.images?.length ?? 0) > 0 || (m.audio?.length ?? 0) > 0);
 }
 
 const CheckAnswer = z.object({ ok: z.boolean() });
@@ -237,7 +254,7 @@ export class ModelGateway {
         }),
       interpret: (raw, model) => {
         assertFinished(raw as AdapterResult, model);
-        return raw.text;
+        return (raw as AdapterResult).text;
       },
     });
   }
@@ -270,7 +287,7 @@ export class ModelGateway {
         }),
       interpret: (raw, model) => {
         assertFinished(raw as AdapterResult, model);
-        return parseStructured(raw.text, schema, model);
+        return parseStructured((raw as AdapterResult).text, schema, model);
       },
     });
   }
@@ -320,6 +337,66 @@ export class ModelGateway {
     });
   }
 
+  /** Speaks one line in a chosen voice. Metered on its audio tokens like any other call. */
+  speak(
+    role: AgentRole,
+    ctx: CallContext,
+    req: SpeechGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<{ audio: Uint8Array; mimeType: string }>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: ['tts'],
+      timeoutMs: this.#opts.timeoutMs.text,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.speak) {
+          throw new GatewayError('capability', `${model.provider} cannot speak here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.speak(model.connection, { model: model.modelId, ...req, signal });
+      },
+      interpret: (raw, model) => {
+        const r = raw as SpeechResult;
+        const o = { provider: model.provider, model: model.modelId, requestId: r.requestId };
+        if (r.finish === 'filtered') throw new GatewayError('filtered', 'the provider blocked this line', o);
+        if (r.finish === 'refusal') throw new GatewayError('refusal', 'the model declined to speak this line', o);
+        if (r.audio.byteLength === 0) throw new GatewayError('invalid_output', 'the model answered without audio', o);
+        return { audio: r.audio, mimeType: r.mimeType };
+      },
+    });
+  }
+
+  /** Creates a custom voice (designed from a description, or replicated with the speaker's consent). */
+  createVoice(
+    role: AgentRole,
+    ctx: CallContext,
+    req: VoiceGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<{ voiceId: string; sample: AudioInputFile | null }>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: ['tts'],
+      timeoutMs: this.#opts.timeoutMs.text,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.createVoice) {
+          throw new GatewayError('capability', `${model.provider} cannot create voices here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.createVoice(model.connection, { model: model.modelId, ...req, signal } as never);
+      },
+      interpret: (raw) => {
+        const r = raw as VoiceCreated;
+        return { voiceId: r.voiceId, sample: r.sample };
+      },
+    });
+  }
+
   transcribe(ctx: CallContext, audio: AudioInput, opts: CallOptions = {}): Promise<GatewayResult<string>> {
     return this.#run(ctx, opts, {
       role: 'transcriber',
@@ -342,7 +419,7 @@ export class ModelGateway {
           signal,
         });
       },
-      interpret: (raw) => raw.text,
+      interpret: (raw) => (raw as TranscribeResult).text,
     });
   }
 
@@ -372,6 +449,17 @@ export class ModelGateway {
     if (model.capabilities.includes('text')) {
       return this.generateText('story_editor', ctx, CHECK_REQUEST, { profile: { ...profile, role: 'story_editor' } });
     }
+    if (model.capabilities.includes('tts')) {
+      // One word in a preset voice: about a second of audio, a fraction of a cent.
+      return this.speak(
+        'voice_actor',
+        ctx,
+        { text: 'Ready.', style: '', voice: 'Kore' },
+        {
+          profile: { ...profile, role: 'voice_actor' },
+        },
+      );
+    }
     if (model.capabilities.includes('image')) {
       // Drawing a test picture costs real money; image models also answer in words, so a few words prove the
       // connection, the key and access to this exact model.
@@ -390,7 +478,7 @@ export class ModelGateway {
   /** Refuses to send images to an adapter that would silently drop them. */
   #withImages(adapter: ProviderAdapter, model: ResolvedModel, req: TextRequest): ProviderAdapter {
     if (hasImages(req) && !adapter.imageInput) {
-      throw new GatewayError('capability', `${model.provider} cannot be shown images here`, {
+      throw new GatewayError('capability', `${model.provider} cannot be given images or audio here`, {
         provider: model.provider,
         model: model.modelId,
       });

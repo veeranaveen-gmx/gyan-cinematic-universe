@@ -46,7 +46,14 @@ const model = (modelId: string, capabilities: DiscoveredModel['capabilities']): 
 });
 
 /** Track 02 roles; their default models are on Vertex AI. */
-const IMAGE_ROLES: ReadonlySet<string> = new Set(['storyboarder', 'illustrator', 'vision_reviewer']);
+// Track 02 image roles and Track 03 voice roles default to Vertex AI models.
+const IMAGE_ROLES: ReadonlySet<string> = new Set([
+  'storyboarder',
+  'illustrator',
+  'vision_reviewer',
+  'voice_actor',
+  'audio_reviewer',
+]);
 describe.skipIf(!url)('settings API (database)', () => {
   let db: Db;
   let app: Awaited<ReturnType<typeof buildApp>>;

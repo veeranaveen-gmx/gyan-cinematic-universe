@@ -8,14 +8,23 @@ import type {
   ImageResult,
   ProviderAdapter,
   ProviderConnection,
+  SpeechRequest,
+  SpeechResult,
+  TranscribeRequest,
+  TranscribeResult,
+  VoiceCreateRequest,
+  VoiceCreated,
 } from '../types.js';
+import { ZERO_USAGE } from '../types.js';
 import {
   classify,
   googleCapabilities,
   imageBody,
   interpret,
+  interpretAudio,
   interpretImages,
   retryHint,
+  speechBody,
   textBody,
   usageFrom,
   type GenerateBody,
@@ -324,6 +333,29 @@ async function generateContent(
   });
 }
 
+const TRANSCRIBE_PROMPT =
+  'Transcribe this audio verbatim in its original language. Return only the transcript text, with no commentary.';
+/** Inline audio is base64 (a third larger) and requests are limited to about 20 MB. */
+const MAX_INLINE_AUDIO_BYTES = 14 * 1024 * 1024;
+
+interface VoiceCreateBody {
+  id?: string;
+  name?: string;
+  sampleAudio?: { data?: string; mimeType?: string };
+  usage?: { promptTokenCount?: number; candidatesTokenCount?: number; inputTokens?: number; outputTokens?: number };
+  usageMetadata?: GenerateBody['usageMetadata'];
+}
+
+function voiceUsage(body: VoiceCreateBody) {
+  if (body.usageMetadata) return usageFrom({ usageMetadata: body.usageMetadata });
+  const u = body.usage ?? {};
+  return {
+    ...ZERO_USAGE,
+    inputTokens: u.promptTokenCount ?? u.inputTokens ?? 0,
+    outputTokens: u.candidatesTokenCount ?? u.outputTokens ?? 0,
+  };
+}
+
 export const vertexAdapter: ProviderAdapter = {
   provider: 'vertex',
   imageInput: true,
@@ -382,5 +414,102 @@ export const vertexAdapter: ProviderAdapter = {
       requestId: requestId ?? data.responseId ?? null,
       usage: usageFrom(data, images.length),
     };
+  },
+
+  async speak(conn, req: SpeechRequest): Promise<SpeechResult> {
+    const { data, requestId } = await generateContent(conn, req.model, speechBody(req), req.signal);
+    const { audio, mimeType, finish } = interpretAudio(data, 'vertex', req.model, requestId);
+    if (!audio && finish === 'stop') {
+      throw new GatewayError('invalid_output', 'the model answered without audio', {
+        provider: 'vertex',
+        model: req.model,
+        requestId,
+      });
+    }
+    return {
+      audio: audio ?? new Uint8Array(),
+      mimeType,
+      finish,
+      servedModel: data.modelVersion ?? req.model,
+      requestId: requestId ?? data.responseId ?? null,
+      usage: usageFrom(data),
+    };
+  },
+
+  /** Creates a stored custom voice (Voices API, global only) and returns its ID for `voice` in later requests. */
+  async createVoice(conn, req: VoiceCreateRequest): Promise<VoiceCreated> {
+    const { projectId, headers } = await authHeaders(conn, req.signal);
+    const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
+    const voice =
+      req.kind === 'designed'
+        ? { type: 'VOICE_TYPE_PROMPTED', displayName: req.displayName, prompted: { input: req.description } }
+        : {
+            type: 'VOICE_TYPE_REPLICATED',
+            displayName: req.displayName,
+            replicated: {
+              sourceAudio: { mimeType: req.source.mimeType, data: b64(req.source.data) },
+              consentAudio: { mimeType: req.consent.mimeType, data: b64(req.consent.data) },
+            },
+          };
+    const { data, requestId } = await http<VoiceCreateBody>({
+      provider: 'vertex',
+      model: req.model,
+      url: `${GLOBAL_HOST}/v1beta1/projects/${encodeURIComponent(projectId)}/locations/global/voices`,
+      headers,
+      body: { store: true, voice },
+      signal: req.signal,
+      classify,
+      retryHint,
+      requestIdHeader: 'x-goog-request-id',
+    });
+    const voiceId = data.id ?? data.name?.split('/').pop();
+    if (!voiceId) {
+      throw new GatewayError('invalid_output', 'Vertex AI created no voice ID', {
+        provider: 'vertex',
+        model: req.model,
+      });
+    }
+    const sample = data.sampleAudio?.data
+      ? {
+          mimeType: data.sampleAudio.mimeType ?? 'audio/l16; rate=24000',
+          data: new Uint8Array(Buffer.from(data.sampleAudio.data, 'base64')),
+        }
+      : null;
+    return { voiceId, sample, finish: 'stop', servedModel: req.model, usage: voiceUsage(data), requestId };
+  },
+
+  async transcribe(conn, req: TranscribeRequest): Promise<TranscribeResult> {
+    if (req.audio.byteLength > MAX_INLINE_AUDIO_BYTES) {
+      throw new GatewayError('bad_request', 'audio over 14 MB is too large to transcribe inline on Vertex AI', {
+        provider: 'vertex',
+        model: req.model,
+      });
+    }
+    const prompt = req.language ? `${TRANSCRIBE_PROMPT} The language is ${req.language}.` : TRANSCRIBE_PROMPT;
+    const body = {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType: req.mimeType, data: Buffer.from(req.audio).toString('base64') } },
+          ],
+        },
+      ],
+    };
+    const { data, requestId } = await generateContent(conn, req.model, body, req.signal);
+    const { text, finish } = interpret(data, 'vertex', req.model, requestId);
+    if (finish !== 'stop') {
+      throw new GatewayError(
+        finish === 'length' ? 'truncated' : 'filtered',
+        `vertex transcription ended with ${finish}`,
+        {
+          provider: 'vertex',
+          model: req.model,
+          requestId,
+        },
+      );
+    }
+    return { text: text.trim(), servedModel: data.modelVersion ?? req.model, requestId, usage: usageFrom(data) };
   },
 };

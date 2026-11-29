@@ -18,6 +18,8 @@ export interface ChatMessage {
   content: string;
   /** Images shown with a user message, each introduced by its label. Needs a model with the `vision` capability. */
   images?: readonly ImageInput[];
+  /** Audio played with a user message, each introduced by its label. Needs a model with the `audio` capability. */
+  audio?: readonly ImageInput[];
 }
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
@@ -54,7 +56,7 @@ export interface Usage {
   reasoningTokens: number;
   /** Local models only: wall-clock seconds the model spent on the call. */
   gpuSeconds: number;
-  /** Transcription billed by duration. */
+  /** Transcription billed by duration; for speech, the seconds produced. */
   audioSeconds: number;
   /** Part of outputTokens spent on drawn images, billed at the image output price. */
   imageOutputTokens: number;
@@ -129,6 +131,51 @@ export interface ImageResult {
   requestId: string | null;
 }
 
+/** One line of speech. `text` is read exactly as written; `style` directs how (emotion, intensity, pace). */
+export interface SpeechRequest {
+  model: string;
+  text: string;
+  style: string;
+  /** A preset voice name, or a designed or replicated voice's ID. */
+  voice: string;
+  signal: AbortSignal;
+}
+
+export interface SpeechResult {
+  /** Usually a WAV file (16-bit PCM, 24 kHz, mono). */
+  audio: Uint8Array;
+  mimeType: string;
+  finish: FinishReason;
+  servedModel: string;
+  usage: Usage;
+  requestId: string | null;
+}
+
+export interface AudioInputFile {
+  mimeType: string;
+  data: Uint8Array;
+}
+
+/** A custom voice: designed from a written description, or replicated from a recording plus the speaker's consent. */
+export type VoiceCreateRequest = {
+  model: string;
+  displayName: string;
+  signal: AbortSignal;
+} & (
+  { kind: 'designed'; description: string } | { kind: 'replicated'; source: AudioInputFile; consent: AudioInputFile }
+);
+
+export interface VoiceCreated {
+  /** Used as `voice` in a SpeechRequest. */
+  voiceId: string;
+  /** A short sample the provider returns with a designed voice. */
+  sample: AudioInputFile | null;
+  finish: FinishReason;
+  servedModel: string;
+  usage: Usage;
+  requestId: string | null;
+}
+
 export interface DiscoveredModel {
   modelId: string;
   displayName: string;
@@ -146,6 +193,8 @@ export interface ProviderAdapter {
   generate(conn: ProviderConnection, req: AdapterRequest): Promise<AdapterResult>;
   transcribe?(conn: ProviderConnection, req: TranscribeRequest): Promise<TranscribeResult>;
   generateImage?(conn: ProviderConnection, req: ImageRequest): Promise<ImageResult>;
+  speak?(conn: ProviderConnection, req: SpeechRequest): Promise<SpeechResult>;
+  createVoice?(conn: ProviderConnection, req: VoiceCreateRequest): Promise<VoiceCreated>;
 }
 
 /** Prices in USD. A null price means unknown; the call is still metered but marked unpriced. */

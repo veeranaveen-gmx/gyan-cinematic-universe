@@ -16,32 +16,32 @@ describe('stage to stepper mapping', () => {
 
   it('shows only Input, current, for a project that does not exist yet', () => {
     const views = stepViews(null, 'input');
-    expect(statuses(views)).toEqual(['current', '', '', '', '', '']);
-    expect(disabled(views)).toEqual(['story', 'intent', 'plan', 'export', 'look']);
+    expect(statuses(views)).toEqual(['current', '', '', '', '', '', '']);
+    expect(disabled(views)).toEqual(['story', 'intent', 'plan', 'export', 'look', 'voice']);
     expect(views[1]!.reason).toBe('Start the project first');
   });
 
   it('marks Input done and Story current while co-writing', () => {
     const views = stepViews({ stage: 'STORY_CHAT' }, 'story');
-    expect(statuses(views)).toEqual(['done', 'current', '', '', '', '']);
-    expect(disabled(views)).toEqual(['intent', 'plan', 'export', 'look']);
+    expect(statuses(views)).toEqual(['done', 'current', '', '', '', '', '']);
+    expect(disabled(views)).toEqual(['intent', 'plan', 'export', 'look', 'voice']);
     expect(views[2]!.reason).toBe('Finish the earlier steps first');
   });
 
   it('marks the story done and opens Intent once extraction starts', () => {
     const extracting = stepViews({ stage: 'EXTRACTING' }, 'intent');
-    expect(statuses(extracting)).toEqual(['done', 'done', 'current', '', '', '']);
-    expect(disabled(extracting)).toEqual(['plan', 'export', 'look']);
-    expect(statuses(stepViews({ stage: 'INTENT_CHAT' }, 'input'))).toEqual(['current', 'done', '', '', '', '']);
+    expect(statuses(extracting)).toEqual(['done', 'done', 'current', '', '', '', '']);
+    expect(disabled(extracting)).toEqual(['plan', 'export', 'look', 'voice']);
+    expect(statuses(stepViews({ stage: 'INTENT_CHAT' }, 'input'))).toEqual(['current', 'done', '', '', '', '', '']);
   });
 
   it('opens Shot plan from PLANNING and Export only once the plan is locked', () => {
     const planning = stepViews({ stage: 'PLANNING' }, 'plan');
-    expect(statuses(planning)).toEqual(['done', 'done', 'done', 'current', '', '']);
-    expect(disabled(planning)).toEqual(['export', 'look']);
+    expect(statuses(planning)).toEqual(['done', 'done', 'done', 'current', '', '', '']);
+    expect(disabled(planning)).toEqual(['export', 'look', 'voice']);
     expect(planning[4]!.reason).toBe('Finish the earlier steps first');
     expect(planning[5]!.reason).toBe('Approve the shot plan first');
-    expect(disabled(stepViews({ stage: 'PLAN_REVIEW' }, 'story'))).toEqual(['export', 'look']);
+    expect(disabled(stepViews({ stage: 'PLAN_REVIEW' }, 'story'))).toEqual(['export', 'look', 'voice']);
     expect(disabled(stepViews({ stage: 'LOCKED' }, 'export'))).toEqual([]);
   });
 
@@ -52,6 +52,7 @@ describe('stage to stepper mapping', () => {
       'done',
       'done',
       'done',
+      '',
       '',
     ]);
   });

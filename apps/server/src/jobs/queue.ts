@@ -20,6 +20,11 @@ export const QUEUES = {
   // v2: image providers limit requests per minute, so these queues wait 30 s, then 60 s, before a retry.
   lookImage: 'look.image.v2',
   lookBoard: 'look.board.v2',
+  // Track 03: casting (target "*" or a characterId), one audition take (target = voice_takes row id), one line round
+  // (target = "S03_SH03_L01:<version>").
+  voiceCast: 'voice.cast.v1',
+  voiceTake: 'voice.take.v1',
+  voiceLine: 'voice.line.v1',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -59,7 +64,13 @@ export class PgBossQueue implements JobQueue {
 }
 
 /** Image jobs draw at up to 2K and may retry a slow provider inside the gateway, so they get longer than text jobs. */
-const LONG_QUEUES: ReadonlySet<string> = new Set([QUEUES.lookImage, QUEUES.lookBoard]);
+const LONG_QUEUES: ReadonlySet<string> = new Set([
+  QUEUES.lookImage,
+  QUEUES.lookBoard,
+  QUEUES.voiceCast,
+  QUEUES.voiceTake,
+  QUEUES.voiceLine,
+]);
 
 export async function createQueues(boss: PgBoss): Promise<void> {
   for (const name of Object.values(QUEUES)) {

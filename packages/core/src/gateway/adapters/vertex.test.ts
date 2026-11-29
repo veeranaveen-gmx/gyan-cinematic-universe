@@ -209,6 +209,7 @@ describe('vertex adapter', () => {
     expect(models.map((m) => [m.modelId, m.capabilities])).toEqual([
       ['gemini-3-pro-image', ['image', 'vision']],
       ['gemini-3.8-flash', ['text', 'json', 'audio', 'vision']],
+      ['gemini-3.8-flash-tts', ['tts']],
     ]);
   });
 });

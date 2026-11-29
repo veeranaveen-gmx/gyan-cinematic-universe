@@ -132,6 +132,8 @@ enum AgentRole {
   storyboarder
   illustrator
   vision_reviewer
+  voice_actor
+  audio_reviewer
 }
 
 enum SpendScope {
@@ -167,6 +169,7 @@ model Tenant {
   auditLogs           AuditLog[]
   idempotencyKeys     IdempotencyKey[]
   lookImages          LookImage[]
+  voiceTakes          VoiceTake[]
 
   @@map("tenants")
 }
@@ -240,6 +243,8 @@ model Project {
   intentApprovedAt DateTime?          @map("intent_approved_at") @db.Timestamptz(3)
   /// Track 02 settings once the Look step has started: { planVersion, style, draftQuality, startedAt }.
   look             Json?
+  /// Track 03 state once the Voice step has started: { planVersion, startedAt, cast: { [characterId]: CastState } }.
+  voice            Json?
   createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt        DateTime?          @map("deleted_at") @db.Timestamptz(3)
@@ -256,6 +261,7 @@ model Project {
   scenes           Scene[]
   documents        Document[]
   lookImages       LookImage[]
+  voiceTakes       VoiceTake[]
 
   @@index([tenantId, createdAt])
   @@index([tenantId, updatedAt])
@@ -671,4 +677,48 @@ model LookImage {
   @@index([projectId, planVersion, kind, subject])
   @@index([tenantId, createdAt])
   @@map("look_images")
+}
+
+/// Track 03: one row per take. A round of takes for a line (or a character's audition) shares a version; a retake
+/// with a note starts the next version. Statuses reuse LookStatus (queued, generating, ready, approved, superseded, failed).
+model VoiceTake {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  projectId   String     @map("project_id") @db.Uuid
+  planVersion Int        @map("plan_version")
+  /// audition (subject = characterId) or line (subject = S03_SH03_L01).
+  kind        String
+  subject     String
+  version     Int
+  take        Int
+  status      LookStatus @default(queued)
+  /// The voice used: a preset name, or a designed or recorded voice's ID.
+  voice       String     @default("")
+  /// The direction given to the voice (emotion, intensity, pace).
+  direction   String     @default("")
+  /// The creator's one-line note that produced this round.
+  comment     String?
+  storageKey  String?    @map("storage_key")
+  durationSec Decimal?   @map("duration_sec") @db.Decimal(8, 3)
+  transcript  String?
+  wordsExact  Boolean?   @map("words_exact")
+  fitsShot    Boolean?   @map("fits_shot")
+  fitted      Boolean    @default(false)
+  /// LineReview from the audio reviewer.
+  review      Json?
+  /// The take the review picked for its round.
+  chosen      Boolean    @default(false)
+  error       String?
+  attempts    Int        @default(0)
+  costUsd     Decimal    @default(0) @map("cost_usd") @db.Decimal(14, 6)
+  modelId     String?    @map("model_id")
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  approvedAt  DateTime?  @map("approved_at") @db.Timestamptz(3)
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, planVersion, kind, subject, version, take])
+  @@index([projectId, planVersion, kind, subject])
+  @@map("voice_takes")
 }

@@ -79,7 +79,9 @@ export interface GenerateBody {
 /** Which models a Google catalogue entry can serve; null leaves it out of discovery. */
 export function googleCapabilities(id: string): Capability[] | null {
   const name = id.replace(/^(models|publishers\/google\/models)\//, '');
-  if (/(imagen|veo|tts|embedding|aqa|live|robotics|computer-use|translate|omni|lyria)/.test(name)) return null;
+  if (/(imagen|veo|embedding|aqa|live|robotics|computer-use|translate|omni|lyria)/.test(name)) return null;
+  // Gemini TTS models speak: text in, audio out.
+  if (/-tts(-|$)/.test(name)) return ['tts'];
   // Gemini image models ("…-image", "nano-banana") draw images and read the references they are given.
   if (/-image(-|$)|nano-banana/.test(name)) return ['image', 'vision'];
   if (name.includes('transcribe')) return ['audio', 'text'];
@@ -170,7 +172,11 @@ function contentOf(m: ChatMessage): unknown {
   return {
     role: m.role === 'assistant' ? 'model' : 'user',
     // Images come first, each after its label, so the question that follows can refer to them by name.
-    parts: [...imageParts(m.role === 'user' ? m.images : undefined), { text: m.content }],
+    parts: [
+      ...imageParts(m.role === 'user' ? m.images : undefined),
+      ...imageParts(m.role === 'user' ? m.audio : undefined),
+      { text: m.content },
+    ],
   };
 }
 
@@ -200,4 +206,38 @@ export function imageBody(req: ImageRequest): unknown {
       imageConfig: { aspectRatio: req.aspectRatio, imageSize: req.size },
     },
   };
+}
+
+/** A speech request: the words exactly as written, the direction in speechMetadata.style, never read aloud. */
+export function speechBody(req: { text: string; style: string; voice: string }): unknown {
+  return {
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: req.text, ...(req.style ? { speechMetadata: { style: req.style } } : {}) }],
+      },
+    ],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { voice: req.voice } },
+    },
+  };
+}
+
+/** The audio of a speech response; thought parts are skipped. */
+export function interpretAudio(
+  body: GenerateBody,
+  provider: Provider,
+  model: string,
+  requestId: string | null,
+): { audio: Uint8Array | null; mimeType: string; finish: FinishReason } {
+  const { finish, parts } = finishOf(body, provider, model, requestId);
+  for (const p of parts) {
+    const data = p.inlineData?.data;
+    const mimeType = p.inlineData?.mimeType ?? '';
+    if (data && mimeType.startsWith('audio/')) {
+      return { audio: new Uint8Array(Buffer.from(data, 'base64')), mimeType, finish };
+    }
+  }
+  return { audio: null, mimeType: '', finish };
 }

@@ -15,9 +15,10 @@ describe.skipIf(!url)('database', () => {
     await seedDatabase(db);
     expect(await db.tenant.count()).toBe(1);
     expect(await db.user.count()).toBe(1);
-    // The seed's 2 OpenAI models and 6 roles, plus the Vertex catalogue migration's 3 models and 3 image roles.
-    expect(await db.model.count({ where: { tenantId: null } })).toBe(5);
-    expect(await db.agentProfile.count({ where: { tenantId: null } })).toBe(9);
+    // The seed's 2 OpenAI models and 6 roles, the Vertex image catalogue's 3 models and 3 roles, and the voice
+    // catalogue's 2 models and 2 roles.
+    expect(await db.model.count({ where: { tenantId: null } })).toBe(7);
+    expect(await db.agentProfile.count({ where: { tenantId: null } })).toBe(11);
 
     const settings = await db.workspaceSettings.findUniqueOrThrow({ where: { tenantId: DEFAULT_TENANT_ID } });
     expect(WorkspaceDefaults.parse(settings.defaults).shotMaxSec).toBe(6);

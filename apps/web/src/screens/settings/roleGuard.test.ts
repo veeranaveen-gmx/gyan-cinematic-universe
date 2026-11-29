@@ -42,6 +42,8 @@ const empty: Record<AgentRole, RolePick> = {
   storyboarder: none,
   illustrator: none,
   vision_reviewer: none,
+  voice_actor: none,
+  audio_reviewer: none,
 };
 
 describe('roleProblems', () => {

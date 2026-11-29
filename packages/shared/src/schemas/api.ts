@@ -379,6 +379,7 @@ export const PROJECT_EVENT_TYPES = [
   'plan.locked',
   'pdf.ready',
   'look.updated',
+  'voice.updated',
   'budget.alert',
   'error',
 ] as const;

@@ -8,4 +8,5 @@ export * from './schemas/input.js';
 export * from './schemas/usage.js';
 export * from './schemas/api.js';
 export * from './schemas/look.js';
+export * from './schemas/voice.js';
 export * from './vague.js';

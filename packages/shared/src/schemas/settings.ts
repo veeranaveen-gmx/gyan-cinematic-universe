@@ -4,8 +4,11 @@ import { HexColor, IsoDate, NonEmpty } from './common.js';
 export const Provider = z.enum(['openai', 'anthropic', 'gemini', 'ollama', 'vertex']);
 export type Provider = z.infer<typeof Provider>;
 
-/** `image`: the model draws images. `vision`: the model reads images given to it. */
-export const Capability = z.enum(['text', 'json', 'audio', 'image', 'vision']);
+/**
+ * `image`: the model draws images. `vision`: the model reads images given to it. `audio`: the model listens to audio.
+ * `tts`: the model speaks (text in, audio out).
+ */
+export const Capability = z.enum(['text', 'json', 'audio', 'image', 'vision', 'tts']);
 export type Capability = z.infer<typeof Capability>;
 
 export const AgentRole = z.enum([
@@ -19,6 +22,9 @@ export const AgentRole = z.enum([
   'storyboarder',
   'illustrator',
   'vision_reviewer',
+  // Track 03: voices.
+  'voice_actor',
+  'audio_reviewer',
 ]);
 export type AgentRole = z.infer<typeof AgentRole>;
 
@@ -33,6 +39,8 @@ export const ROLE_NEEDS: Record<AgentRole, readonly Capability[]> = {
   storyboarder: ['image'],
   illustrator: ['image'],
   vision_reviewer: ['text', 'json', 'vision'],
+  voice_actor: ['tts'],
+  audio_reviewer: ['text', 'json', 'audio'],
 };
 
 export function missingCapabilities(role: AgentRole, capabilities: readonly Capability[]): Capability[] {

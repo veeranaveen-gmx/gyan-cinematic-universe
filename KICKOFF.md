@@ -959,6 +959,37 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 3. Check the prices in Settings › Providers › Models (every default model ships priced; adjust if Google's rates change).
 4. Deploy the branch to the VM (`migrate` applies the two migrations), open a locked project, and run the sample plan end to end.
 
+## 11c. Track 03: Character Voice & Dialogue ("Voice" step)
+
+*Status (29 Nov 2026): built on branch `feat/track-03-voice` (from `feat/track-02-images`); build, lint, format and every test green (end-to-end flow on Postgres with a fake Vertex speaking, transcribing and reviewing; ffmpeg for real). Live preset text-to-speech on Vertex checked; custom voices are blocked by a Google quota (see Setup).*
+
+**Flow (the Track 03 brief):** a seventh step, Voice, opens once the shot plan is locked.
+
+1. **Cast:** one pass of the voice director picks a different Gemini preset voice for every speaking character from the plan's "personality and voice", with notes kept in every line (age, timbre, pace). Each character gets a short audition of their most demanding line. The creator approves it, asks for a different voice with a comment (the turned-down voice is never offered again), picks another preset from the list, describes a voice to design, or uploads a recording of a real voice plus the speaker's spoken consent (with a permission checkbox).
+2. **Lines:** once every voice is approved, every line of the locked plan is performed in script order, named `S03_SH03_L01` (shot plus place in the shot), with the exact words of the approved story and a direction built in code from the voice notes, the plan's delivery note, the shot's emotion, the shot's length and any retake note. Two takes a round; each take is checked cheapest first:
+   - **Length (code):** measured from the WAV; up to 15% too long is sped up with ffmpeg `atempo` (pitch unchanged), more is flagged.
+   - **Words (transcription + code):** the take is transcribed and compared word for word (case and punctuation aside). A take with a wrong word never goes further; if no take is exact, one more is drawn (at most 3 a round).
+   - **Emotion and voice (audio model):** only exact takes are heard by the voice director, with the approved audition for reference: emotion heard, matches direction, voice matches character, verdict approve / check / retake, note.
+   - The best take is chosen (exact words, then fits the shot, then the verdict). The creator approves it, picks the other take, or retakes the line with a one-line note: only that line is performed again.
+3. **Export:** a zip: `lines/S03_SH03_L01.mp3` (128 kbps mono), `voice-review.pdf` (file, line, direction, emotion heard, words and length, verdict, takes, approval), `cast.json`, and `usage-log.csv` with a TOTAL row and the cost per approved line.
+
+**Architecture:**
+
+- Gateway: capability `tts`; `speak` (Gemini TTS on Vertex: `responseModalities: AUDIO`, preset or custom voice, style prompt) and `createVoice` (Vertex voices API, designed or replicated), metered like every call; audio can be attached to text calls (the reviewer listens).
+- Roles: `voice_actor` (default `gemini-3.8-flash-tts`, $0.50 text in / $9 audio out per million tokens, 25 audio tokens a second), `audio_reviewer` (casting and listening, default `gemini-3.1-pro-preview`), and the existing `transcriber` (Vertex `gemini-3.5-transcribe`, $2 / $12, is in the catalogue; point the transcriber role at it in Settings when OpenAI is not connected).
+- Agent: `voice-director.md` (tasks `cast` and `review`, with the `house-style` skill). Words are always compared in code, never by a model.
+- Data: `voice_takes`, one row per take (audition or line; version = retake round, take = take within the round), with status, S3 key, direction, transcript, exact words, fits shot, fitted, review, chosen, cost. `projects.voice` holds the plan version and the cast.
+- Jobs: `voice.cast.v1` (cast all, or one character), `voice.take.v1` (one audition), `voice.line.v1` (one round of one line), 15-minute expiry, retries after 30 s then 60 s, at most 2 per worker at once. A failure after the retries marks that voice or line "Needs you" with Try again.
+- API: `/v1/projects/:id/voice` (+ `/start`, `PUT /cast/:characterId`, `/cast/:characterId/decision`, `/cast/:characterId/retry`, `/lines`, `/lines/:lineKey/decision`, `/lines/:lineKey/retry`, `/takes/:takeId/choose`, `/uploads`, `/recorded`, `/export`). Uploads use HMAC-signed tickets and presigned S3 PUTs; recordings are converted with ffmpeg before use.
+- Runtime: ffmpeg comes from the `ffmpeg-static` package (same binary on laptops and in the container). Migrations `20261129020000_voice_takes` and `20261129020100_voice_catalog`.
+
+**Setup before first use:**
+
+1. Vertex already connected for Track 02 is all preset voices need.
+2. **Custom voices (designed or recorded):** Google's quota "Global Voice creations requests per minute per project" is 0 on a new project, so every create answers 429 and the app says so on the card. Request an increase in Google Cloud console › IAM & Admin › Quotas (filter "Voice creations"); preset voices work meanwhile.
+3. Settings › Agents: if OpenAI is not connected, set the Transcriber to Vertex `gemini-3.5-transcribe`.
+4. Deploy the branch (`migrate` applies the two migrations), open a locked project, Voice › Cast the voices.
+
 ## 12. Open decisions (use these defaults until told otherwise)
 
 | Decision | Default for now |

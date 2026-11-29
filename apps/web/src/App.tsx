@@ -1,4 +1,5 @@
 import { LookScreen } from './screens/look/LookScreen';
+import { VoiceScreen } from './screens/voice/VoiceScreen';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Icon } from './components/Icon';
 import { OverlayProvider } from './components/Overlays';
@@ -129,6 +130,7 @@ function Screen({ route }: { route: Route }) {
       if (route.step === 'plan') return <PlanScreen key={route.projectId} projectId={route.projectId} />;
       if (route.step === 'export') return <ExportScreen key={route.projectId} projectId={route.projectId} />;
       if (route.step === 'look') return <LookScreen key={route.projectId} projectId={route.projectId} />;
+      if (route.step === 'voice') return <VoiceScreen key={route.projectId} projectId={route.projectId} />;
       return <StepUnavailable projectId={route.projectId} step={route.step} />;
     case 'not-found':
       return (

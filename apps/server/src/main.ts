@@ -13,6 +13,7 @@ import { EventHub } from './events/bus.js';
 import { createQueues, PgBossQueue } from './jobs/queue.js';
 import { ExportService } from './export/service.js';
 import { LookService } from './look/service.js';
+import { VoiceService } from './voice/service.js';
 import { PlanService } from './projects/plan-service.js';
 import { ProjectService } from './projects/service.js';
 import { createStorage } from './storage/s3.js';
@@ -89,6 +90,16 @@ const look = new LookService({
   appSecret: config.appSecret,
   logger: logger.child({ component: 'look' }),
 });
+const voice = new VoiceService({
+  db,
+  gateway,
+  config: store,
+  plans,
+  queue,
+  storage,
+  appSecret: config.appSecret,
+  logger: logger.child({ component: 'voice' }),
+});
 
 if (role === 'web' || role === 'all') {
   const hub = new EventHub(config.databaseUrl, logger);
@@ -108,6 +119,7 @@ if (role === 'web' || role === 'all') {
       plans,
       exports,
       look,
+      voice,
       queue,
       hub,
       storage,
@@ -120,7 +132,7 @@ if (role === 'web' || role === 'all') {
 // Workers register after the API is listening, so the API answers as early as possible; jobs queued meanwhile
 // simply wait in Postgres until a worker picks them up.
 if (role === 'worker' || role === 'all') {
-  const worker = await startWorker(boss, db, logger, projects, plans, exports, look);
+  const worker = await startWorker(boss, db, logger, projects, plans, exports, look, voice);
   stops.push(() => worker.stop());
 }
 

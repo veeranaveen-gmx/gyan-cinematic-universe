@@ -142,4 +142,5 @@ export const REQUIRED_AGENT_TASKS = {
   'intent-capture': ['derive', 'issues', 'turn', 'summary'],
   'art-director': ['character', 'location', 'panel', 'keyframe'],
   'board-reviewer': ['review'],
+  'voice-director': ['cast', 'review'],
 } as const satisfies Record<string, string[]>;

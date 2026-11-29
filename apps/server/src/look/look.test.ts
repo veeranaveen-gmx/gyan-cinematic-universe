@@ -24,6 +24,7 @@ import { ProjectService } from '../projects/service.js';
 import type { ObjectStorage } from '../storage/s3.js';
 import { signInInjects } from '../test/auth.js';
 import { LookService } from './service.js';
+import { VoiceService } from '../voice/service.js';
 
 const url = inject('testDatabaseUrl');
 const appSecret = Buffer.alloc(32, 4);
@@ -166,6 +167,7 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
         plans,
         exports: new ExportService({ db, plans, storage, logger }),
         look,
+        voice: new VoiceService({ db, gateway, config: store, plans, queue, storage, appSecret, logger }),
         queue,
         hub: null,
         storage,

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { apiRoutes } from '../api.js';
 import { buildApp } from '../app.js';
 import { LookService } from '../look/service.js';
+import { VoiceService } from '../voice/service.js';
 import { ExportService } from '../export/service.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
 import type { JobQueue } from '../jobs/queue.js';
@@ -71,6 +72,16 @@ describe.skipIf(!url)('sign-in, sign-up and Manage users (database)', () => {
         plans,
         exports,
         look: new LookService({
+          db,
+          gateway,
+          config: store,
+          plans,
+          queue: idleQueue,
+          storage: null,
+          appSecret: Buffer.alloc(32, 9),
+          logger,
+        }),
+        voice: new VoiceService({
           db,
           gateway,
           config: store,
