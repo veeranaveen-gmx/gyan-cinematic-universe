@@ -3,7 +3,7 @@
 Turns a story into an approved, shot-by-shot plan that later stages (images, voices, video) can follow.
 Built for Track 01 of the Gyan Builds AI Matrix "Script to Screen" hackathon.
 
-**Live app:** https://34-47-152-109.sslip.io (sign up, then ask the team to approve your account)
+**Live app:** https://34-47-152-109.sslip.io (sign in with the judge account in our submission form)
 
 ## What it does
 
@@ -22,6 +22,26 @@ Built for Track 01 of the Gyan Builds AI Matrix "Script to Screen" hackathon.
 - **Export:** the Shot Planner PDF and the usage log (CSV) with the cost of every model call, the cost per shot and the total.
 
 There are two human checkpoints: approving the co-written story, and approving the shot plan. Expensive steps start only after the checkpoint before them. Automatic retries stop after two failed attempts, and the item is handed to a person.
+
+## Results on the sample input
+
+Both entry points, run end to end on the live app on 29 Nov 2026:
+
+| Entry point                | Scenes · shots | Total cost | Cost per shot |
+| -------------------------- | -------------- | ---------- | ------------- |
+| One-line idea + voice note | 4 · 21         | $0.362     | $0.0173       |
+| Full story PDF             | 3 · 19         | $0.329     | $0.0173       |
+
+The Shot Planner PDFs and usage logs are in the outputs folder linked in our submission.
+
+## Bonus: Tracks 02 and 03 (built, can be demoed)
+
+Both are built on the same platform: the model gateway, the per-call cost log, and human approval before every expensive step. They are tested and kept on their own branches, so the judged Track 01 app stays stable.
+
+- **Track 02, Look** (`feat/track-02-images`): characters, locations, storyboards and final shot images, made with Vertex AI Gemini image models. Every image is reviewed against the plan, and you approve or retry each one.
+- **Track 03, Voice** (`feat/track-03-voice`, which includes Track 02): casts a voice for each character with Gemini TTS and performs every dialogue line. Each take is checked in three ways: the words must match exactly (by transcription), the length must fit the shot, and a director model reviews the emotion. Export gives an MP3 per line, a review PDF and the cost log. On the sample: 13 lines, $0.22 in total.
+
+Both branches merge onto main without conflicts, and all 300 tests pass on the merged code. To try them, check out `feat/track-03-voice`, follow the steps below, and connect Vertex AI under **Settings › Providers**.
 
 ## Models it calls
 
