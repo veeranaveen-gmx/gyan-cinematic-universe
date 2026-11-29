@@ -8,6 +8,7 @@ import {
   panelBrief,
   reviewBoard,
   type CallContext,
+  type FilmContext,
   type GatewayConfigPort,
   type ImageBrief,
   type ImageInput,
@@ -137,9 +138,37 @@ function dialogueOf(plan: PlanView, shot: Shot): string[] {
   });
 }
 
+/** The film as every image request sees it (see FilmContext in @gcu/core). */
+function filmContext(plan: PlanView): FilmContext {
+  return {
+    title: plan.title,
+    logline: plan.logline,
+    intent: plan.intentSummary.join(' '),
+    world: plan.locations.map((l) => `${l.name}: ${l.description}`),
+    scenes: plan.scenes.map((s) => {
+      const beats = (s.scene?.shots ?? []).map((sh) => shortAction(sh.whatWeSee)).join('; ');
+      return `${s.scene?.sceneId ?? `S${String(s.sceneNo).padStart(2, '0')}`} ${s.title} (${s.timeOfDay}): ${beats}`;
+    }),
+  };
+}
+
+function beatLine(shot: Shot): string {
+  return `${shot.shotId} ${shot.framing.toLowerCase()}: ${shortAction(shot.whatWeSee)}`;
+}
+
 function shotContext(plan: PlanView, scene: PlanScene, shot: Shot): ShotContext {
   const location = plan.locations.find((l) => l.locationId === shot.locationId) ?? plan.locations[0]!;
+  const all = shotsOf(plan);
+  const i = all.findIndex((s) => s.shot.shotId === shot.shotId);
+  const near = (j: number) => {
+    const s = all[j];
+    return s ? `${beatLine(s.shot)} (${s.scene.timeOfDay})` : null;
+  };
   return {
+    film: filmContext(plan),
+    sceneBeats: scene.shots.map((s) => (s.shotId === shot.shotId ? `${beatLine(s)} [THIS SHOT]` : beatLine(s))),
+    previous: near(i - 1),
+    next: near(i + 1),
     shot,
     scene,
     characters: plan.characters.filter((c) => shot.characterIds.includes(c.characterId)),
@@ -147,6 +176,20 @@ function shotContext(plan: PlanView, scene: PlanScene, shot: Shot): ShotContext 
     location,
     dialogue: dialogueOf(plan, shot),
   };
+}
+
+/** The shots a character is in, for their reference sheet. */
+function appearancesOf(plan: PlanView, characterId: string): string[] {
+  return shotsOf(plan)
+    .filter((s) => s.shot.characterIds.includes(characterId))
+    .map((s) => `${s.shot.shotId} (${s.scene.timeOfDay}): ${shortAction(s.shot.whatWeSee)}`);
+}
+
+/** The scenes set in a location, for its plate. */
+function scenesAt(plan: PlanView, locationId: string): string[] {
+  return plan.scenes
+    .filter((s) => s.scene?.shots.some((sh) => sh.locationId === locationId))
+    .map((s) => `${s.scene!.sceneId} ${s.title} (${s.timeOfDay})`);
 }
 
 function shortAction(whatWeSee: string): string {
@@ -802,7 +845,9 @@ export class LookService {
       const permanent = isGatewayError(e) && !e.retryable && !e.failover;
       if (!permanent && retryCount < JOB_RETRY_LIMIT) throw e;
       const message = isGatewayError(e)
-        ? e.message
+        ? e.kind === 'rate_limited' || e.kind === 'quota'
+          ? 'Google’s per-minute limit for this image model was reached. Try again in a minute.'
+          : e.message
         : e instanceof HttpProblem
           ? e.body.title
           : 'Something went wrong drawing this image';
@@ -887,7 +932,13 @@ export class LookService {
     if (row.kind === 'character') {
       const c = plan.characters.find((x) => x.characterId === row.subject);
       if (!c) throw new HttpProblem(409, 'unknown_subject', 'This character is no longer in the plan');
-      brief = characterBrief({ style: state.style, character: c, comment: row.comment });
+      brief = characterBrief({
+        style: state.style,
+        character: c,
+        comment: row.comment,
+        film: filmContext(plan),
+        appearances: appearancesOf(plan, c.characterId),
+      });
       role = 'illustrator';
       step = 'library_character';
     } else if (row.kind === 'location') {
@@ -898,6 +949,8 @@ export class LookService {
         location: l,
         timeOfDay: locationTimeOfDay(plan, l.locationId),
         comment: row.comment,
+        film: filmContext(plan),
+        scenesHere: scenesAt(plan, l.locationId),
       });
       role = 'illustrator';
       step = 'library_location';

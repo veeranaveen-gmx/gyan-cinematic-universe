@@ -17,8 +17,9 @@ export const QUEUES = {
   finalizePlan: 'project.finalize_plan.v2',
   render: 'project.render.v2',
   // Track 02: one job per image version (target = the look_images row id), one per scene board (target = sceneId).
-  lookImage: 'look.image.v1',
-  lookBoard: 'look.board.v1',
+  // v2: image providers limit requests per minute, so these queues wait 30 s, then 60 s, before a retry.
+  lookImage: 'look.image.v2',
+  lookBoard: 'look.board.v2',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -65,7 +66,8 @@ export async function createQueues(boss: PgBoss): Promise<void> {
     await boss.createQueue(name, {
       policy: 'exclusive',
       retryLimit: JOB_RETRY_LIMIT,
-      retryDelay: 5,
+      // Image providers count requests per minute: an immediate retry would hit the same limit.
+      retryDelay: LONG_QUEUES.has(name) ? 30 : 5,
       retryBackoff: true,
       // Model jobs time out after 5 minutes (KICKOFF.md section 4); the job's signal then aborts its model calls.
       expireInSeconds: LONG_QUEUES.has(name) ? 900 : 300,

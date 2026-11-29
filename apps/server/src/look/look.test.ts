@@ -7,7 +7,7 @@ import {
   type ProviderAdapter,
 } from '@gcu/core';
 import { createDb, DEFAULT_OWNER_ID, DEFAULT_TENANT_ID, seedDatabase, type Db } from '@gcu/db';
-import { Plan, type LookExportView, type LookUploadTicket, type LookView } from '@gcu/shared';
+import { Plan, RECOMMENDED_BUDGET, type LookExportView, type LookUploadTicket, type LookView } from '@gcu/shared';
 import { boyWhoCriedWolfLedger, boyWhoCriedWolfPlan } from '@gcu/shared/fixtures';
 import { encryptSecret } from '@gcu/shared/server';
 import { unzipSync } from 'fflate';
@@ -250,6 +250,15 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
   });
 
   afterAll(async () => {
+    // Leave the shared test database as other test files expect it: no extra project, connection or budget.
+    if (db) {
+      if (projectId) await db.project.delete({ where: { id: projectId } });
+      await db.providerConnection.deleteMany({ where: { tenantId: DEFAULT_TENANT_ID, provider: 'vertex' } });
+      await db.workspaceSettings.update({
+        where: { tenantId: DEFAULT_TENANT_ID },
+        data: { budget: RECOMMENDED_BUDGET },
+      });
+    }
     await app?.close();
     await db?.$disconnect();
   });
@@ -268,8 +277,11 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
     await work();
     v = await view();
     expect(v.library.every((i) => i.current?.status === 'ready')).toBe(true);
-    const sheet = vertex.drawn.find((d) => d.aspectRatio === '2:3')!;
+    const sheet = vertex.drawn.find((d) => d.aspectRatio === '2:3' && d.prompt.includes('Character: Theo'))!;
     expect(sheet.system).toContain('character reference sheet');
+    // A character sheet knows the film and every moment the character is in.
+    expect(sheet.prompt).toContain(`Film: "${plan.title}"`);
+    expect(sheet.prompt).toContain('Where Theo appears in the film');
     const usage = await db.usageEvent.findMany({ where: { projectId, step: 'library_character' } });
     expect(usage).toHaveLength(plan.characters.length);
     expect(usage[0]).toMatchObject({ images: 1, modelId: 'gemini-3-pro-image' });
@@ -308,8 +320,14 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
     vertex.drawn = [];
     await work();
     // Every panel was drawn with the approved references of its characters and location attached.
-    const p1 = vertex.drawn.find((d) => d.prompt.includes(`Shot ${s1Shots[0]!.shotId}`))!;
+    const p1 = vertex.drawn.find((d) => d.prompt.includes(`shot ${s1Shots[0]!.shotId}, scene`))!;
     expect(p1.references.some((r) => r.label.startsWith('Reference: '))).toBe(true);
+    // Every panel carries the film (logline, intent, world, scenes), its scene shot by shot and its neighbours.
+    expect(p1.prompt).toContain(plan.logline);
+    expect(p1.prompt).toContain(`Creator's intent: ${plan.intentSummary[0]}`);
+    expect(p1.prompt).toContain(`${s1Shots[0]!.shotId} ${s1Shots[0]!.framing.toLowerCase()}:`);
+    expect(p1.prompt).toContain('[THIS SHOT]');
+    expect(p1.prompt).toContain(`Shot after this one: ${s1Shots[1]!.shotId}`);
     v = await view();
     const board1 = v.boards[0]!;
     expect(board1.status).toBe('ready');
@@ -356,7 +374,7 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
     await work();
     expect(vertex.drawn).toHaveLength(s1Shots.length);
     expect(vertex.drawn.every((d) => d.size === '2K')).toBe(true);
-    const sh03 = vertex.drawn.find((d) => d.prompt.includes('Shot S01_SH03'))!;
+    const sh03 = vertex.drawn.find((d) => d.prompt.includes('Draw now: shot S01_SH03'))!;
     expect(sh03.prompt).toContain('Notes from the storyboard review: Check the shawl colour.');
     expect(sh03.references.at(-1)!.label).toBe('Approved storyboard panel: keep this composition');
     v = await view();

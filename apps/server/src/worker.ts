@@ -15,6 +15,11 @@ export interface Worker {
 
 /** Model jobs in flight per worker process; the providers' own limits are enforced by the gateway. */
 const JOB_CONCURRENCY = 8;
+/**
+ * Image jobs in flight per worker process. Image models allow few requests per minute on a new project, and a 2K
+ * image takes 10 to 30 seconds, so two at a time stays under the limit; more workers add more.
+ */
+const IMAGE_JOB_CONCURRENCY = 2;
 
 /**
  * Background jobs run on the Postgres queue (pg-boss) in the same database: drafting, extraction and, in later
@@ -51,7 +56,7 @@ export async function startWorker(
     [QUEUES.lookBoard]: (job) => look.board(job),
   };
   for (const [name, handler] of Object.entries(lookHandlers)) {
-    await boss.work<ProjectJob>(name, { localConcurrency: JOB_CONCURRENCY }, async ([job]) => {
+    await boss.work<ProjectJob>(name, { localConcurrency: IMAGE_JOB_CONCURRENCY }, async ([job]) => {
       if (!job) return;
       await look.runJob(name, job.data, job.retryCount, () => runWithSignal(job.signal, () => handler(job.data)));
     });

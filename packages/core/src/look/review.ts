@@ -2,7 +2,7 @@ import { BoardReview, type PanelReview } from '@gcu/shared';
 import { agentTask } from '../agents/loader.js';
 import type { CallContext, ImageInput } from '../gateway/types.js';
 import type { GatewayResult, ModelGateway } from '../gateway/gateway.js';
-import type { ShotContext } from './prompts.js';
+import { filmLines, type ShotContext } from './prompts.js';
 
 /**
  * The vision review of one scene's storyboard (Track 02, "AI review"). One call per board: the references, every
@@ -20,7 +20,11 @@ export interface BoardReviewInput {
 }
 
 function planText(input: BoardReviewInput): string {
-  const lines = [`Scene ${input.scene.sceneId} "${input.scene.title}", ${input.scene.timeOfDay}.`, ''];
+  const lines = [
+    ...filmLines(input.shots[0]?.film),
+    `Scene ${input.scene.sceneId} "${input.scene.title}", ${input.scene.timeOfDay}.`,
+    '',
+  ];
   for (const s of input.shots) {
     lines.push(
       `${s.shot.shotId}: ${s.shot.framing}, ${s.shot.camera}. Location: ${s.location.name}. Characters: ${

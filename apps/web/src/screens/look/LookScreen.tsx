@@ -650,6 +650,25 @@ function Board({ view, board, actions }: { view: LookView; board: BoardView; act
             </button>
           </>
         )}
+        {board.status === 'failed' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => {
+              void (async () => {
+                // Each failed panel (and a failed board review) is queued again; the board is put together once all are ready.
+                const failed = board.panels.map((p) => p.current).filter((c) => c?.status === 'failed');
+                if (board.board?.status === 'failed') failed.push(board.board);
+                for (const img of failed)
+                  await actions.run(img!.id, (o) => lookApi.retry(actions.projectId, img!.id, o));
+              })();
+            }}
+          >
+            <Icon name="undo" />
+            Try again failed panels
+          </button>
+        )}
         {board.status === 'ready' && board.board && (
           <button
             type="button"

@@ -17,7 +17,28 @@ export interface ImageBrief {
   aspectRatio: string;
 }
 
+/**
+ * What every image request knows about the film, built in code from the locked plan, so a single image is drawn as
+ * part of this story and not on its own: the logline, the creator's intent, the world and the scene order.
+ */
+export interface FilmContext {
+  title: string;
+  logline: string;
+  /** The creator's intent from the plan's front page. */
+  intent: string;
+  /** Each place of the film, "Hillside pasture: a green hillside above the village…". */
+  world: string[];
+  /** Each scene in order, "S03 The real wolf (dusk into night): Theo on the wall; a wolf slips out…". */
+  scenes: string[];
+}
+
 export interface ShotContext {
+  film?: FilmContext;
+  /** Every shot of this scene in order, one line each; the shot being drawn is marked. */
+  sceneBeats?: string[];
+  /** The shot just before and just after (across scene boundaries), for continuity of light, props and position. */
+  previous?: string | null;
+  next?: string | null;
   shot: Shot;
   scene: Pick<PlanScene, 'sceneId' | 'title' | 'timeOfDay'>;
   /** Named characters in the shot, from the plan's character list (crowd groups are not included). */
@@ -53,13 +74,34 @@ function task(name: LookTask): { system: string; version: string } {
   return agentTask('art-director', name);
 }
 
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** The film block that opens every prompt. */
+export function filmLines(film: FilmContext | undefined): string[] {
+  if (!film) return [];
+  return [
+    `Film: "${film.title}". ${film.logline}`,
+    `Creator's intent: ${clip(film.intent, 700)}`,
+    `The world of the film: ${film.world.map((w) => clip(w, 220)).join(' | ')}`,
+    `The story in scenes: ${film.scenes.map((s) => clip(s, 260)).join(' | ')}`,
+    '',
+  ];
+}
+
 function changeRequest(comment: string | null): string {
   return comment
     ? `\n\nChange request from the creator for this new version: ${comment}\nThe previous version is attached; change only what the request asks.`
     : '';
 }
 
-export function characterBrief(input: { style: string; character: Character; comment: string | null }): ImageBrief {
+export function characterBrief(input: {
+  style: string;
+  character: Character;
+  comment: string | null;
+  film?: FilmContext;
+  /** The shots this character is in, one line each ("S01_SH04: stands on the wall and shouts"), up to 8. */
+  appearances?: string[];
+}): ImageBrief {
   const { character: c } = input;
   const t = task('character');
   return {
@@ -68,10 +110,19 @@ export function characterBrief(input: { style: string; character: Character; com
     aspectRatio: '2:3',
     prompt:
       [
+        ...filmLines(input.film),
         `Style direction for the whole film: ${input.style}`,
         `Character: ${c.name}, ${c.role}.`,
         `Look: ${c.look}`,
         `Personality, for the expression and stance only: ${c.personalityAndVoice}`,
+        ...(input.appearances?.length
+          ? [
+              `Where ${c.name} appears in the film (so the design fits every one of these moments, without drawing them): ${input.appearances
+                .slice(0, 8)
+                .map((a) => clip(a, 160))
+                .join(' | ')}`,
+            ]
+          : []),
       ].join('\n') + changeRequest(input.comment),
   };
 }
@@ -81,6 +132,9 @@ export function locationBrief(input: {
   location: Location;
   timeOfDay: string;
   comment: string | null;
+  film?: FilmContext;
+  /** The scenes set here, "S01 The first cry (morning)". */
+  scenesHere?: string[];
 }): ImageBrief {
   const t = task('location');
   return {
@@ -89,10 +143,12 @@ export function locationBrief(input: {
     aspectRatio: '16:9',
     prompt:
       [
+        ...filmLines(input.film),
         `Style direction for the whole film: ${input.style}`,
         `Location: ${input.location.name}.`,
         `Description: ${input.location.description}`,
-        `Time of day: ${input.timeOfDay}.`,
+        ...(input.scenesHere?.length ? [`Scenes set here: ${input.scenesHere.join(' | ')}`] : []),
+        `Draw it at: ${input.timeOfDay}.`,
       ].join('\n') + changeRequest(input.comment),
   };
 }
@@ -125,7 +181,13 @@ function shotLines(ctx: ShotContext): string[] {
     ...ctx.groups.map((g) => `${g} (in the background, no faces in focus)`),
   ];
   return [
-    `Shot ${shot.shotId}, scene ${scene.sceneId} "${scene.title}", ${scene.timeOfDay}.`,
+    ...filmLines(ctx.film),
+    ...(ctx.sceneBeats?.length
+      ? [`Scene ${scene.sceneId} "${scene.title}", shot by shot: ${ctx.sceneBeats.join(' | ')}`]
+      : []),
+    ...(ctx.previous ? [`Shot before this one: ${clip(ctx.previous, 220)}`] : []),
+    ...(ctx.next ? [`Shot after this one: ${clip(ctx.next, 220)}`] : []),
+    `Draw now: shot ${shot.shotId}, scene ${scene.sceneId} "${scene.title}", ${scene.timeOfDay}.`,
     `Framing: ${shot.framing}. Camera: ${shot.camera}.`,
     `Location: ${ctx.location.name}.`,
     `In the shot: ${who.length ? who.join(', ') : 'no characters'}.`,
