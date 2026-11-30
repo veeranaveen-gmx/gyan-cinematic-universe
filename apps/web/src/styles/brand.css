@@ -1,0 +1,245 @@
+/* GCU brand: the logo mark, the glass "GCU" badge that opens to the full name, and the glass sign-in page. */
+
+:root {
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-bg-hover: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-edge: rgba(31, 28, 24, 0.08);
+  --glass-shadow: 0 10px 30px -12px rgba(120, 60, 20, 0.35), 0 2px 6px rgba(31, 28, 24, 0.06);
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --brand-grad: linear-gradient(120deg, #c4552a, #e9a04b 55%, #f3cf7a);
+  --orb-a: rgba(233, 160, 75, 0.55);
+  --orb-b: rgba(196, 85, 42, 0.45);
+  --orb-c: rgba(243, 207, 122, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --glass-bg: rgba(255, 255, 255, 0.06);
+    --glass-bg-hover: rgba(255, 255, 255, 0.1);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --glass-edge: rgba(0, 0, 0, 0.4);
+    --glass-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.3);
+    --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --orb-a: rgba(233, 160, 75, 0.28);
+    --orb-b: rgba(196, 85, 42, 0.3);
+    --orb-c: rgba(243, 207, 122, 0.18);
+  }
+}
+:root[data-theme='dark'] {
+  --glass-bg: rgba(255, 255, 255, 0.06);
+  --glass-bg-hover: rgba(255, 255, 255, 0.1);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-edge: rgba(0, 0, 0, 0.4);
+  --glass-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --orb-a: rgba(233, 160, 75, 0.28);
+  --orb-b: rgba(196, 85, 42, 0.3);
+  --orb-c: rgba(243, 207, 122, 0.18);
+}
+
+/* ---------- Badge ---------- */
+.gcu-brand {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 4px 18px;
+}
+/* A soft warm glow behind the badge so the glass has something to blur, even on a flat sidebar. */
+.gcu-brand::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: -10px;
+  width: 150px;
+  height: 70px;
+  background:
+    radial-gradient(40px 30px at 30% 50%, var(--orb-a), transparent 70%),
+    radial-gradient(50px 34px at 70% 40%, var(--orb-b), transparent 70%);
+  filter: blur(14px);
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: 0;
+}
+.gcu-badge {
+  width: max-content;
+  max-width: 100%;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px 5px 5px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    var(--glass-shadow),
+    var(--glass-shine),
+    0 0 0 1px var(--glass-edge);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
+  cursor: default;
+  outline: none;
+  transition:
+    background 0.35s ease,
+    box-shadow 0.35s ease,
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.gcu-badge .logo-mark {
+  flex: none;
+  filter: drop-shadow(0 2px 6px rgba(196, 85, 42, 0.35));
+  transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.gcu-words {
+  position: relative;
+  display: inline-grid;
+  align-items: center;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.gcu-short,
+.gcu-full {
+  grid-area: 1 / 1;
+  background: var(--brand-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.gcu-short {
+  font-size: 17px;
+  letter-spacing: 0.12em;
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s ease;
+}
+.gcu-full {
+  font-size: 13px;
+  letter-spacing: 0;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateX(-6px);
+  transition:
+    max-width 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.3s ease 0.08s,
+    transform 0.4s ease;
+}
+.gcu-badge:hover,
+.gcu-badge:focus-visible {
+  background: var(--glass-bg-hover);
+  transform: translateY(-1px);
+}
+.gcu-badge:focus-visible {
+  box-shadow:
+    var(--glass-shadow),
+    var(--glass-shine),
+    0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gcu-badge:hover .logo-mark,
+.gcu-badge:focus-visible .logo-mark {
+  transform: rotate(-200deg);
+}
+.gcu-badge:hover .gcu-short,
+.gcu-badge:focus-visible .gcu-short {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+.gcu-badge:hover .gcu-full,
+.gcu-badge:focus-visible .gcu-full {
+  max-width: 190px;
+  opacity: 1;
+  transform: none;
+}
+.gcu-sub {
+  position: relative;
+  z-index: 1;
+  padding-left: 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* ---------- Sign-in page ---------- */
+.auth-page {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(520px 420px at 12% 18%, var(--orb-a), transparent 65%),
+    radial-gradient(560px 460px at 88% 82%, var(--orb-b), transparent 65%),
+    radial-gradient(420px 360px at 78% 12%, var(--orb-c), transparent 65%), var(--bg);
+}
+.auth-page::before {
+  /* slow drifting light behind the glass card */
+  content: '';
+  position: absolute;
+  inset: -20%;
+  background: conic-gradient(from 0deg at 50% 50%, transparent, var(--orb-c), transparent 40%);
+  filter: blur(60px);
+  opacity: 0.5;
+  animation: gcu-drift 24s linear infinite;
+  z-index: -1;
+}
+.auth-card.card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-shine);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  border-radius: 22px;
+}
+.auth-logo {
+  display: flex;
+  justify-content: center;
+  margin: 2px 0 14px;
+}
+.auth-logo .logo-mark {
+  filter: drop-shadow(0 10px 22px rgba(196, 85, 42, 0.4));
+  animation: gcu-float 6s ease-in-out infinite;
+}
+.auth-card .gcu-brand {
+  align-items: center;
+  padding-bottom: 4px;
+}
+.auth-card .gcu-brand::before {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.auth-card .gcu-sub {
+  padding-left: 0;
+}
+.auth-card h1 {
+  text-align: center;
+}
+.auth-card > .muted {
+  text-align: center;
+}
+
+@keyframes gcu-drift {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes gcu-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-page::before,
+  .auth-logo .logo-mark {
+    animation: none;
+  }
+  .gcu-badge,
+  .gcu-badge .logo-mark,
+  .gcu-short,
+  .gcu-full {
+    transition: none;
+  }
+}

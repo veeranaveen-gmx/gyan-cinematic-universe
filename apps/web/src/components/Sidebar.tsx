@@ -4,6 +4,7 @@ import { useApp } from '../state/AppContext';
 import { useSession } from '../state/session';
 import { useTheme } from '../state/theme';
 import { Icon } from './Icon';
+import { BrandBadge } from './Logo';
 
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', editor: 'Editor', viewer: 'Viewer' } as const;
 
@@ -26,15 +27,7 @@ export function Sidebar({ route, open, onClose }: { route: Route; open: boolean;
 
   return (
     <aside className={`sidebar${open ? ' open' : ''}`} id="sidebar" aria-label="Main navigation">
-      <div className="brand">
-        <div className="brand-mark">
-          <Icon name="film" size={18} />
-        </div>
-        <div>
-          <b>GMX Cinematic Universe</b>
-          <span>Story &amp; shot planner</span>
-        </div>
-      </div>
+      <BrandBadge sub="Story & shot planner" />
       <button
         type="button"
         className={`nav-item${route.name === 'dashboard' ? ' active' : ''}`}

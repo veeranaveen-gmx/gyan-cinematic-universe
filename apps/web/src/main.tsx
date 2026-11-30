@@ -4,6 +4,7 @@ import { App } from './App';
 import { applyStoredTheme } from './state/theme';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/brand.css';
 
 applyStoredTheme();
 

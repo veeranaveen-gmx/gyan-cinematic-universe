@@ -3,6 +3,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { authApi } from '../../api/endpoints';
 import { ApiError } from '../../api/problem';
 import { Icon } from '../../components/Icon';
+import { BrandBadge, LogoMark } from '../../components/Logo';
 import { ErrorText } from '../../components/States';
 import { navigate } from '../../router';
 import { useSession } from '../../state/session';
@@ -13,15 +14,10 @@ function AuthFrame({ title, sub, children }: { title: string; sub: ReactNode; ch
   return (
     <main className="auth-page" id="main">
       <div className="auth-card card">
-        <div className="brand auth-brand">
-          <div className="brand-mark">
-            <Icon name="film" size={18} />
-          </div>
-          <div>
-            <b>GMX Cinematic Universe</b>
-            <span>Story &amp; shot planner</span>
-          </div>
+        <div className="auth-logo">
+          <LogoMark size={64} title="GMX Cinematic Universe" />
         </div>
+        <BrandBadge sub="Story & shot planner" />
         <h1>{title}</h1>
         <p className="muted">{sub}</p>
         {children}
