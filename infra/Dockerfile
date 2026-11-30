@@ -28,10 +28,12 @@ RUN pnpm deploy --filter @gcu/server --prod /out \
  && cd /out && node_modules/.bin/prisma generate --schema node_modules/@gcu/db/prisma/schema.prisma
 
 FROM node:22.23.4-bookworm-slim AS runtime
+# fonts-dejavu-core: storyboard captions are rendered in code (sharp/Pango) and need a font on the system.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates tini \
+ && apt-get install -y --no-install-recommends openssl ca-certificates tini fonts-dejavu-core fontconfig \
  && rm -rf /var/lib/apt/lists/*
-ENV NODE_ENV=production PORT=8080
+# The root filesystem is read-only on the VM (compose read_only); fontconfig keeps its cache on the /tmp tmpfs.
+ENV NODE_ENV=production PORT=8080 XDG_CACHE_HOME=/tmp/.cache
 WORKDIR /app
 COPY --from=build --chown=node:node /out ./
 USER node

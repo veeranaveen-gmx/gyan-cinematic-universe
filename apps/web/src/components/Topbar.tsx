@@ -2,17 +2,20 @@ import type { ProjectStage } from '@gcu/shared';
 import { clockTime } from '../lib/format';
 import { navigate, paths } from '../router';
 import { useApp, useSaveStatus } from '../state/AppContext';
+import { useSession } from '../state/session';
 import { stepViews } from '../state/stages';
 import { Icon } from './Icon';
 
 export function Topbar({ crumbTitle, onMenu }: { crumbTitle: string; onMenu: () => void }) {
   const { openProject } = useApp();
+  const { tracks } = useSession();
   const steps = openProject
     ? stepViews(
         openProject.stage
           ? { stage: openProject.stage as ProjectStage, approvedStoryVersion: openProject.approvedStoryVersion }
           : null,
         openProject.screen,
+        tracks,
       )
     : [];
   return (

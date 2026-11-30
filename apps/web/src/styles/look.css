@@ -1,0 +1,269 @@
+/* Track 02 "Look" screen: references, storyboards and final images. Uses the tokens of tokens.css. */
+.look-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+.look-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.look-cost-big {
+  font-size: 26px;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.look-cost-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.look-cost-row b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.look-start {
+  max-width: 760px;
+}
+.look-style {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 4px;
+}
+.look-style .grow {
+  flex: 1;
+}
+.look-h2 {
+  font-size: 15px;
+  margin: 22px 0 2px;
+}
+.look-grid {
+  display: grid;
+  gap: 14px;
+  margin-top: 10px;
+}
+.look-grid.lib {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.look-grid.loc,
+.look-grid.finals {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.look-grid.panels {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.look-card {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.look-img {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  background: var(--surface-3);
+}
+.look-img.wide {
+  aspect-ratio: 16 / 9;
+}
+.look-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.look-img:not(.wide) img {
+  object-fit: contain;
+  background: var(--surface-2);
+}
+.look-ver {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  background: rgba(20, 18, 15, 0.72);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.look-drawing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+  background: color-mix(in srgb, var(--surface-3) 88%, transparent);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.look-drawing.bad {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad-soft) 92%, transparent);
+}
+.look-meta {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.look-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.look-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.look-acts {
+  gap: 6px;
+  margin-top: auto;
+}
+.look-scenes {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 18px;
+}
+.look-slist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.look-slist button {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  cursor: pointer;
+  color: var(--ink);
+}
+.look-slist button.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.look-slist small {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.look-board h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.look-board-head {
+  gap: 10px;
+  align-items: center;
+}
+.look-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+}
+.look-cap {
+  padding: 8px 10px 10px;
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.look-line {
+  color: var(--ink-2);
+  font-style: italic;
+}
+.look-rv {
+  border-top: 1px dashed var(--line);
+  padding-top: 6px;
+  color: var(--ink-2);
+}
+.look-across {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 14px;
+}
+.look-box {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.look-box h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+.look-box ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.look-box p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.look-tree {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  line-height: 1.8;
+  overflow-x: auto;
+}
+@media (max-width: 980px) {
+  .look-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-grid.panels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .look-scenes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-slist {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .look-slist button {
+    min-width: 170px;
+  }
+  .look-across {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-style {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@media (max-width: 520px) {
+  .look-grid.panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

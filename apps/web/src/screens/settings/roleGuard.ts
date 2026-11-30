@@ -7,7 +7,14 @@ export interface RolePick {
   backup: string | null;
 }
 
-const CAPABILITY_NAMES: Record<Capability, string> = { text: 'text', json: 'structured output', audio: 'audio input' };
+const CAPABILITY_NAMES: Record<Capability, string> = {
+  text: 'text',
+  json: 'structured output',
+  audio: 'audio input',
+  image: 'image generation',
+  vision: 'image input',
+  tts: 'speech generation',
+};
 
 /**
  * A preview of the server's capability guard (apps/server/src/settings/guard.ts), in the same words, so a row

@@ -158,7 +158,7 @@ describe('formats and estimates', () => {
       dialogueLines: 13,
       shotMinSec: 3,
       shotMaxSec: 6,
-      pricing: { inPerMTok: 2, cachedInPerMTok: null, outPerMTok: 8, gpuSecond: null },
+      pricing: { inPerMTok: 2, cachedInPerMTok: null, outPerMTok: 8, gpuSecond: null, imageOutPerMTok: null },
     });
     expect(est.shots).toBe(17);
     expect(est.runningTimeSec).toBe(77);

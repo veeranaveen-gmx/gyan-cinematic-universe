@@ -1,20 +1,29 @@
 import type { Capability } from '@gcu/shared';
-import { GatewayError, type GatewayErrorKind } from '../errors.js';
-import { forDialect } from '../json-schema.js';
+import { GatewayError } from '../errors.js';
 import { sleep } from '../retry.js';
 import type {
   AdapterRequest,
   AdapterResult,
   DiscoveredModel,
-  FinishReason,
+  ImageRequest,
+  ImageResult,
   ProviderAdapter,
   ProviderConnection,
   TranscribeRequest,
   TranscribeResult,
-  Usage,
 } from '../types.js';
-import { ZERO_USAGE } from '../types.js';
 import { guardedFetch } from '../net-guard.js';
+import {
+  classify,
+  googleCapabilities,
+  imageBody,
+  interpret as interpretGoogle,
+  interpretImages,
+  retryHint,
+  textBody,
+  usageFrom,
+  type GenerateBody,
+} from './google.js';
 import { http, requireKey, trimSlash } from './http.js';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
@@ -25,53 +34,8 @@ const FILE_READY_TIMEOUT_MS = 60_000;
 const TRANSCRIBE_PROMPT =
   'Transcribe this audio verbatim in its original language. Return only the transcript text, with no commentary.';
 
-const STOP = new Set(['STOP', 'FINISH_REASON_UNSPECIFIED']);
-const LENGTH = new Set(['MAX_TOKENS', 'CONTINUATION']);
-const FILTERED = new Set([
-  'SAFETY',
-  'RECITATION',
-  'BLOCKLIST',
-  'PROHIBITED_CONTENT',
-  'SPII',
-  'LANGUAGE',
-  'IMAGE_SAFETY',
-  'ESCALATION',
-  'PUP_LIMITED_DISABLED',
-]);
-
-interface GeminiError {
-  error?: { status?: string; details?: Array<{ '@type'?: string; retryDelay?: string }> };
-}
-
-function classify(status: number, body: unknown): GatewayErrorKind | undefined {
-  const s = (body as GeminiError | undefined)?.error?.status;
-  if (status === 402) return 'quota';
-  if (s === 'RESOURCE_EXHAUSTED' && status === 429) return 'rate_limited';
-  if (s === 'UNAVAILABLE') return 'overloaded';
-  if (s === 'DEADLINE_EXCEEDED') return 'timeout';
-  return undefined;
-}
-
-/** Reads google.rpc.RetryInfo when present ("12s", "1.5s"). */
-function retryHint(body: unknown): number | undefined {
-  const info = (body as GeminiError | undefined)?.error?.details?.find((d) => d['@type']?.endsWith('RetryInfo'));
-  const match = info?.retryDelay?.match(/^([\d.]+)s$/);
-  return match ? Math.round(Number(match[1]) * 1000) : undefined;
-}
-
-interface GenerateBody {
-  modelVersion?: string;
-  responseId?: string;
-  promptFeedback?: { blockReason?: string };
-  candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-  usageMetadata?: {
-    promptTokenCount?: number;
-    cachedContentTokenCount?: number;
-    candidatesTokenCount?: number;
-    thoughtsTokenCount?: number;
-    toolUsePromptTokenCount?: number;
-  };
-}
+const interpret = (body: GenerateBody, model: string, requestId: string | null) =>
+  interpretGoogle(body, 'gemini', model, requestId);
 
 function base(conn: ProviderConnection): string {
   return trimSlash(conn.baseUrl ?? DEFAULT_BASE_URL);
@@ -86,46 +50,9 @@ function modelPath(model: string): string {
   return model.startsWith('models/') ? model : `models/${model}`;
 }
 
-const SKIP_MODEL = /(image|imagen|veo|tts|embedding|aqa|live|robotics|computer-use)/;
-
+/** Kept for callers and tests that import it from here. */
 export function geminiCapabilities(id: string): Capability[] | null {
-  if (SKIP_MODEL.test(id)) return null;
-  if (id.includes('transcribe')) return ['audio', 'text'];
-  // Gemini text models take audio input as well.
-  if (id.startsWith('gemini-')) return ['text', 'json', 'audio'];
-  return null;
-}
-
-function usageFrom(body: GenerateBody): Usage {
-  const u = body.usageMetadata ?? {};
-  const thoughts = u.thoughtsTokenCount ?? 0;
-  return {
-    ...ZERO_USAGE,
-    inputTokens: (u.promptTokenCount ?? 0) + (u.toolUsePromptTokenCount ?? 0),
-    cachedInputTokens: u.cachedContentTokenCount ?? 0,
-    outputTokens: (u.candidatesTokenCount ?? 0) + thoughts,
-    reasoningTokens: thoughts,
-  };
-}
-
-/** Text, finish reason and the error kinds that are Gemini-specific. */
-function interpret(
-  body: GenerateBody,
-  model: string,
-  requestId: string | null,
-): { text: string; finish: FinishReason } {
-  if (body.promptFeedback?.blockReason) return { text: '', finish: 'filtered' };
-  const candidate = body.candidates?.[0];
-  const reason = candidate?.finishReason ?? 'STOP';
-  const text = (candidate?.content?.parts ?? [])
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text)
-    .join('');
-  if (STOP.has(reason)) return { text, finish: 'stop' };
-  if (LENGTH.has(reason)) return { text, finish: 'length' };
-  if (FILTERED.has(reason)) return { text, finish: 'filtered' };
-  const kind = reason === 'MALFORMED_RESPONSE' ? 'invalid_output' : 'server_error';
-  throw new GatewayError(kind, `gemini stopped with ${reason}`, { provider: 'gemini', model, requestId });
+  return googleCapabilities(id);
 }
 
 async function generateContent(
@@ -247,6 +174,7 @@ async function deleteFile(conn: ProviderConnection, model: string, name: string)
 
 export const geminiAdapter: ProviderAdapter = {
   provider: 'gemini',
+  imageInput: true,
 
   async listModels(conn, signal) {
     const out: DiscoveredModel[] = [];
@@ -288,24 +216,7 @@ export const geminiAdapter: ProviderAdapter = {
   },
 
   async generate(conn, req: AdapterRequest): Promise<AdapterResult> {
-    const body = {
-      systemInstruction: { parts: [{ text: req.system }] },
-      contents: req.messages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      })),
-      generationConfig: {
-        maxOutputTokens: req.params.maxOutputTokens,
-        ...(req.params.temperature !== undefined ? { temperature: req.params.temperature } : {}),
-        ...(req.params.reasoningEffort
-          ? { thinkingConfig: { thinkingLevel: req.params.reasoningEffort, includeThoughts: false } }
-          : {}),
-        ...(req.structured
-          ? { responseMimeType: 'application/json', responseJsonSchema: forDialect(req.structured.schema, 'gemini') }
-          : {}),
-      },
-    };
-    const { data, requestId } = await generateContent(conn, req.model, body, req.signal);
+    const { data, requestId } = await generateContent(conn, req.model, textBody(req), req.signal);
     const { text, finish } = interpret(data, req.model, requestId);
     return {
       text,
@@ -346,5 +257,18 @@ export const geminiAdapter: ProviderAdapter = {
     } finally {
       if (uploaded) await deleteFile(conn, req.model, uploaded.name);
     }
+  },
+
+  async generateImage(conn, req: ImageRequest): Promise<ImageResult> {
+    const { data, requestId } = await generateContent(conn, req.model, imageBody(req), req.signal);
+    const { images, text, finish } = interpretImages(data, 'gemini', req.model, requestId);
+    return {
+      images,
+      text,
+      finish,
+      servedModel: data.modelVersion ?? req.model,
+      requestId: requestId ?? data.responseId ?? null,
+      usage: usageFrom(data, images.length),
+    };
   },
 };

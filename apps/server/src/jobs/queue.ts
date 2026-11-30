@@ -16,6 +16,15 @@ export const QUEUES = {
   writeScene: 'project.write_scene.v2',
   finalizePlan: 'project.finalize_plan.v2',
   render: 'project.render.v2',
+  // Track 02: one job per image version (target = the look_images row id), one per scene board (target = sceneId).
+  // v2: image providers limit requests per minute, so these queues wait 30 s, then 60 s, before a retry.
+  lookImage: 'look.image.v2',
+  lookBoard: 'look.board.v2',
+  // Track 03: casting (target "*" or a characterId), one audition take (target = voice_takes row id), one line round
+  // (target = "S03_SH03_L01:<version>").
+  voiceCast: 'voice.cast.v1',
+  voiceTake: 'voice.take.v1',
+  voiceLine: 'voice.line.v1',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -54,15 +63,25 @@ export class PgBossQueue implements JobQueue {
   }
 }
 
+/** Image jobs draw at up to 2K and may retry a slow provider inside the gateway, so they get longer than text jobs. */
+const LONG_QUEUES: ReadonlySet<string> = new Set([
+  QUEUES.lookImage,
+  QUEUES.lookBoard,
+  QUEUES.voiceCast,
+  QUEUES.voiceTake,
+  QUEUES.voiceLine,
+]);
+
 export async function createQueues(boss: PgBoss): Promise<void> {
   for (const name of Object.values(QUEUES)) {
     await boss.createQueue(name, {
       policy: 'exclusive',
       retryLimit: JOB_RETRY_LIMIT,
-      retryDelay: 5,
+      // Image providers count requests per minute: an immediate retry would hit the same limit.
+      retryDelay: LONG_QUEUES.has(name) ? 30 : 5,
       retryBackoff: true,
       // Model jobs time out after 5 minutes (KICKOFF.md section 4); the job's signal then aborts its model calls.
-      expireInSeconds: 300,
+      expireInSeconds: LONG_QUEUES.has(name) ? 900 : 300,
     });
   }
 }

@@ -314,6 +314,9 @@ const ExtractOutput = z.object({
   lines: z.array(z.object({ speakerId: Slug, paraId: ParaId, text: NonEmpty })).max(400),
 });
 
+/** Room for up to 400 verbatim dialogue lines plus the registries and the model's reasoning. */
+const EXTRACT_MAX_OUTPUT_TOKENS = 32_000;
+
 const EXTRACT_SYSTEM = `${SHARED_RULES}
 
 You are the extractor. Read the approved story and return its registries and every spoken line.
@@ -384,7 +387,8 @@ export async function extractStory(
     const res = await gateway.generateJson(
       'extractor',
       { ...ctx, step: 'extract_story' },
-      { system: EXTRACT_SYSTEM, messages: [{ role: 'user', content }] },
+      // The ledger repeats every dialogue line word for word, so its size grows with the story; never cap it below this.
+      { system: EXTRACT_SYSTEM, messages: [{ role: 'user', content }], maxOutputTokens: EXTRACT_MAX_OUTPUT_TOKENS },
       ExtractOutput,
       'story_extraction',
     );

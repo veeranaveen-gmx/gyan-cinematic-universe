@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { HexColor, IsoDate, NonEmpty } from './common.js';
 
-export const Provider = z.enum(['openai', 'anthropic', 'gemini', 'ollama']);
+export const Provider = z.enum(['openai', 'anthropic', 'gemini', 'ollama', 'vertex']);
 export type Provider = z.infer<typeof Provider>;
 
-export const Capability = z.enum(['text', 'json', 'audio']);
+/**
+ * `image`: the model draws images. `vision`: the model reads images given to it. `audio`: the model listens to audio.
+ * `tts`: the model speaks (text in, audio out).
+ */
+export const Capability = z.enum(['text', 'json', 'audio', 'image', 'vision', 'tts']);
 export type Capability = z.infer<typeof Capability>;
 
 export const AgentRole = z.enum([
@@ -14,6 +18,13 @@ export const AgentRole = z.enum([
   'planner',
   'extractor',
   'transcriber',
+  // Track 02: characters, locations and shot images.
+  'storyboarder',
+  'illustrator',
+  'vision_reviewer',
+  // Track 03: voices.
+  'voice_actor',
+  'audio_reviewer',
 ]);
 export type AgentRole = z.infer<typeof AgentRole>;
 
@@ -25,6 +36,11 @@ export const ROLE_NEEDS: Record<AgentRole, readonly Capability[]> = {
   planner: ['text', 'json'],
   extractor: ['text', 'json'],
   transcriber: ['audio'],
+  storyboarder: ['image'],
+  illustrator: ['image'],
+  vision_reviewer: ['text', 'json', 'vision'],
+  voice_actor: ['tts'],
+  audio_reviewer: ['text', 'json', 'audio'],
 };
 
 export function missingCapabilities(role: AgentRole, capabilities: readonly Capability[]): Capability[] {
@@ -46,6 +62,8 @@ export const ModelInfo = z.object({
   priceCachedInPerMTok: Price.default(null),
   priceOutPerMTok: Price.default(null),
   gpuSecondPrice: Price.default(null),
+  /** Image output tokens (Gemini image models bill drawn images as tokens at their own rate). */
+  priceImageOutPerMTok: Price.default(null),
   enabled: z.boolean().default(true),
 });
 export type ModelInfo = z.infer<typeof ModelInfo>;

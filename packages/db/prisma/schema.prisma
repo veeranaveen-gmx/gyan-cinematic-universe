@@ -113,6 +113,7 @@ enum Provider {
   anthropic
   gemini
   ollama
+  vertex
 }
 
 enum ConnectionStatus {
@@ -128,6 +129,11 @@ enum AgentRole {
   planner
   extractor
   transcriber
+  storyboarder
+  illustrator
+  vision_reviewer
+  voice_actor
+  audio_reviewer
 }
 
 enum SpendScope {
@@ -162,6 +168,8 @@ model Tenant {
   usageEvents         UsageEvent[]
   auditLogs           AuditLog[]
   idempotencyKeys     IdempotencyKey[]
+  lookImages          LookImage[]
+  voiceTakes          VoiceTake[]
 
   @@map("tenants")
 }
@@ -233,6 +241,10 @@ model Project {
   /// The approved film brief (intentApproved checkpoint): intent paragraphs, facts, answers, decisions, notes.
   intentBrief      Json?              @map("intent_brief")
   intentApprovedAt DateTime?          @map("intent_approved_at") @db.Timestamptz(3)
+  /// Track 02 settings once the Look step has started: { planVersion, style, draftQuality, startedAt }.
+  look             Json?
+  /// Track 03 state once the Voice step has started: { planVersion, startedAt, cast: { [characterId]: CastState } }.
+  voice            Json?
   createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt        DateTime?          @map("deleted_at") @db.Timestamptz(3)
@@ -248,6 +260,8 @@ model Project {
   plans            Plan[]
   scenes           Scene[]
   documents        Document[]
+  lookImages       LookImage[]
+  voiceTakes       VoiceTake[]
 
   @@index([tenantId, createdAt])
   @@index([tenantId, updatedAt])
@@ -465,6 +479,8 @@ model Model {
   priceCachedInPerMtok Decimal?       @map("price_cached_in_per_mtok") @db.Decimal(12, 6)
   priceOutPerMtok      Decimal?       @map("price_out_per_mtok") @db.Decimal(12, 6)
   gpuSecondPrice       Decimal?       @map("gpu_second_price") @db.Decimal(12, 6)
+  /// Image output tokens (Gemini image models); NULL marks drawn images unpriced.
+  priceImageOutPerMtok Decimal?       @map("price_image_out_per_mtok") @db.Decimal(12, 6)
   enabled              Boolean        @default(true)
   discoveredAt         DateTime       @default(now()) @map("discovered_at") @db.Timestamptz(3)
   tenant               Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -601,4 +617,108 @@ model Upload {
 
   @@index([tenantId, createdAt])
   @@map("uploads")
+}
+
+enum LookKind {
+  character
+  location
+  panel
+  board
+  keyframe
+}
+
+enum LookStatus {
+  queued
+  generating
+  ready
+  approved
+  superseded
+  failed
+}
+
+/// Track 02: one row per version of one image (a character or location reference, a storyboard panel, a scene's
+/// composed board, or a shot's final image). A one-line fix creates the next version of that image only.
+model LookImage {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  projectId   String     @map("project_id") @db.Uuid
+  planVersion Int        @map("plan_version")
+  kind        LookKind
+  /// characterId, locationId, shotId or sceneId.
+  subject     String
+  version     Int
+  status      LookStatus @default(queued)
+  /// generated or uploaded.
+  source      String     @default("generated")
+  /// draft or final.
+  quality     String     @default("final")
+  storageKey  String?    @map("storage_key")
+  width       Int?
+  height      Int?
+  /// The instructions the image was drawn from, kept for the export's settings file.
+  prompt      String     @default("")
+  /// The creator's one-line comment that produced this version.
+  comment     String?
+  /// IDs of the approved references attached to the request.
+  refs        Json       @default("[]")
+  /// Panel: its PanelReview. Board: the BoardReview.
+  review      Json?
+  error       String?
+  attempts    Int        @default(0)
+  costUsd     Decimal    @default(0) @map("cost_usd") @db.Decimal(14, 6)
+  modelId     String?    @map("model_id")
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  approvedAt  DateTime?  @map("approved_at") @db.Timestamptz(3)
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, planVersion, kind, subject, version])
+  @@index([projectId, planVersion, kind, subject])
+  @@index([tenantId, createdAt])
+  @@map("look_images")
+}
+
+/// Track 03: one row per take. A round of takes for a line (or a character's audition) shares a version; a retake
+/// with a note starts the next version. Statuses reuse LookStatus (queued, generating, ready, approved, superseded, failed).
+model VoiceTake {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String     @map("tenant_id") @db.Uuid
+  projectId   String     @map("project_id") @db.Uuid
+  planVersion Int        @map("plan_version")
+  /// audition (subject = characterId) or line (subject = S03_SH03_L01).
+  kind        String
+  subject     String
+  version     Int
+  take        Int
+  status      LookStatus @default(queued)
+  /// The voice used: a preset name, or a designed or recorded voice's ID.
+  voice       String     @default("")
+  /// The direction given to the voice (emotion, intensity, pace).
+  direction   String     @default("")
+  /// The creator's one-line note that produced this round.
+  comment     String?
+  storageKey  String?    @map("storage_key")
+  durationSec Decimal?   @map("duration_sec") @db.Decimal(8, 3)
+  transcript  String?
+  wordsExact  Boolean?   @map("words_exact")
+  fitsShot    Boolean?   @map("fits_shot")
+  fitted      Boolean    @default(false)
+  /// LineReview from the audio reviewer.
+  review      Json?
+  /// The take the review picked for its round.
+  chosen      Boolean    @default(false)
+  error       String?
+  attempts    Int        @default(0)
+  costUsd     Decimal    @default(0) @map("cost_usd") @db.Decimal(14, 6)
+  modelId     String?    @map("model_id")
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  approvedAt  DateTime?  @map("approved_at") @db.Timestamptz(3)
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, planVersion, kind, subject, version, take])
+  @@index([projectId, planVersion, kind, subject])
+  @@map("voice_takes")
 }

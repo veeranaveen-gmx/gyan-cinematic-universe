@@ -17,7 +17,10 @@ function parsePostgresUrl(value: string): URL | null {
   }
 }
 
-/** The eight variables in .env.example; nothing else configures the app. */
+export const BONUS_TRACK_IDS = ['look', 'voice'] as const;
+export type BonusTrack = (typeof BONUS_TRACK_IDS)[number];
+
+/** The variables in .env.example; nothing else configures the app. */
 export const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -39,6 +42,15 @@ export const EnvSchema = z
     S3_REGION: optional,
     AWS_ACCESS_KEY_ID: optional,
     AWS_SECRET_ACCESS_KEY: optional,
+    /** Which steps after the locked plan are switched on: `look,voice` (default), `look`, or `off`. */
+    BONUS_TRACKS: z
+      .string()
+      .trim()
+      .default('look,voice')
+      .transform((v) => (['', 'off', 'none'].includes(v.toLowerCase()) ? [] : v.toLowerCase().split(/\s*,\s*/)))
+      .refine((list) => list.every((t) => (BONUS_TRACK_IDS as readonly string[]).includes(t)), {
+        message: 'must be off, or a comma-separated list of: look, voice',
+      }),
   })
   .superRefine((env, ctx) => {
     const s3 = [env.S3_BUCKET, env.S3_REGION, env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY];
@@ -84,6 +96,8 @@ export interface AppConfig {
   appSecret: Buffer;
   /** Null until the S3 variables are set; file features report "storage not configured". */
   storage: StorageConfig | null;
+  /** Steps after the locked plan that are switched on. Off means the product is the Story & Shot Planner only. */
+  tracks: Record<BonusTrack, boolean>;
 }
 
 export class ConfigError extends Error {
@@ -114,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
             secretAccessKey: e.AWS_SECRET_ACCESS_KEY,
           }
         : null,
+    tracks: { look: e.BONUS_TRACKS.includes('look'), voice: e.BONUS_TRACKS.includes('voice') },
   };
 }
 

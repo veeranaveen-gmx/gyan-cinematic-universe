@@ -47,8 +47,12 @@ describe('agent definitions', () => {
     expect(agentTask('intent-capture', 'summary').system).not.toContain('## Issues');
   });
 
-  it('tells every agent the same banned vague words the quality gate enforces', () => {
+  it('tells every agent that writes words the same banned vague words the quality gate enforces', () => {
+    const agents = loadAgents();
+    // Image roles instruct an image model and write no words a creator reads.
+    const drawsImages = (agent: string) => ['storyboarder', 'illustrator'].includes(agents.get(agent)?.role ?? '');
     for (const [agent, tasks] of Object.entries(REQUIRED_AGENT_TASKS)) {
+      if (drawsImages(agent)) continue;
       for (const task of tasks) {
         const system = agentTask(agent, task).system;
         for (const term of BANNED_VAGUE_TERMS)

@@ -1,5 +1,8 @@
 import {
   isGatewayError,
+  parseVertexCredential,
+  vertexEndpoint,
+  vertexKeyLabel,
   type CallContext,
   type DiscoveredModel,
   type ModelGateway,
@@ -47,7 +50,7 @@ export interface SettingsDeps {
   resolveHost?: (host: string) => Promise<string[]>;
 }
 
-const HOSTED: ReadonlySet<Provider> = new Set(['openai', 'anthropic', 'gemini']);
+const HOSTED: ReadonlySet<Provider> = new Set(['openai', 'anthropic', 'gemini', 'vertex']);
 /** Errors that mean the key or address is wrong, so nothing is saved. Anything else may be temporary. */
 const REJECTING_KINDS = new Set(['auth', 'permission', 'not_found', 'bad_request', 'not_configured']);
 
@@ -77,7 +80,8 @@ const WorkspacePatch = z.object({ name: NonEmpty.max(80) }).strict();
 
 const ConnectBody = z
   .object({
-    apiKey: z.string().trim().min(8, 'this does not look like an API key').max(1000).optional(),
+    // Vertex AI takes a service account's JSON key file (about 2.4 kB); the others take a short key.
+    apiKey: z.string().trim().min(8, 'this does not look like an API key').max(10_000).optional(),
     baseUrl: z.string().trim().min(1).max(500).nullable().optional(),
   })
   .strict();
@@ -92,6 +96,7 @@ const ModelPatch = z
     priceCachedInPerMTok: Price,
     priceOutPerMTok: Price,
     gpuSecondPrice: Price,
+    priceImageOutPerMTok: Price,
     capabilities: z.array(Capability).min(1),
   })
   .partial()
@@ -301,7 +306,28 @@ export function settingsRoutes(deps: SettingsDeps) {
       const current = existing ? connectionOf(existing, appSecret) : { apiKey: null, baseUrl: null };
       const apiKey = body.apiKey ?? current.apiKey;
       if (HOSTED.has(provider) && !apiKey) {
-        throw new HttpProblem(422, 'api_key_required', `Enter your ${PROVIDER_NAMES[provider]} API key`);
+        throw new HttpProblem(
+          422,
+          'api_key_required',
+          provider === 'vertex'
+            ? 'Choose how Vertex AI signs in: the server’s own Google identity, or a service account key'
+            : `Enter your ${PROVIDER_NAMES[provider]} API key`,
+        );
+      }
+      if (provider === 'vertex' && apiKey) {
+        try {
+          parseVertexCredential(apiKey);
+        } catch (e) {
+          throw new HttpProblem(422, 'invalid_key', 'Vertex AI cannot sign in with this', gatewayMessage(e).message);
+        }
+      }
+      if (provider !== 'vertex' && apiKey && apiKey.length > 1000) {
+        throw new HttpProblem(
+          422,
+          'invalid_key',
+          'This does not look like an API key',
+          'API keys are under 1,000 characters',
+        );
       }
       const baseUrl =
         body.baseUrl === undefined
@@ -309,6 +335,18 @@ export function settingsRoutes(deps: SettingsDeps) {
           : body.baseUrl === null
             ? null
             : await checkBaseUrl(provider, body.baseUrl, deps.resolveHost);
+      if (provider === 'vertex' && baseUrl) {
+        try {
+          vertexEndpoint(baseUrl);
+        } catch (e) {
+          throw new HttpProblem(
+            422,
+            'invalid_base_url',
+            'This server address cannot be used',
+            gatewayMessage(e).message,
+          );
+        }
+      }
 
       const { models, error } = await discover(provider, { apiKey, baseUrl });
       if (error && isGatewayError(error) && REJECTING_KINDS.has(error.kind)) {
@@ -326,7 +364,8 @@ export function settingsRoutes(deps: SettingsDeps) {
         const data = {
           baseUrl,
           apiKeyEncrypted: apiKey ? encryptSecret(apiKey, appSecret) : null,
-          keyLast4: apiKey ? keyLast4(apiKey) : null,
+          // A key file's last characters are boilerplate; Vertex shows the end of the key's own ID instead.
+          keyLast4: apiKey ? (provider === 'vertex' ? vertexKeyLabel(apiKey) : keyLast4(apiKey)) : null,
           status,
           lastTestedAt: new Date(),
           lastError,
@@ -481,6 +520,7 @@ export function settingsRoutes(deps: SettingsDeps) {
         priceCachedInPerMtok: dec(patch.priceCachedInPerMTok),
         priceOutPerMtok: dec(patch.priceOutPerMTok),
         gpuSecondPrice: dec(patch.gpuSecondPrice),
+        priceImageOutPerMtok: dec(patch.priceImageOutPerMTok),
         capabilities: patch.capabilities,
       };
       const saved = await db.$transaction(async (tx) => {

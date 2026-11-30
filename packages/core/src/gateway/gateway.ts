@@ -12,7 +12,14 @@ import type {
   CallSettings,
   ChatMessage,
   DiscoveredModel,
+  GeneratedImage,
+  ImageInput,
+  ImageResult,
+  ImageSize,
   ProviderAdapter,
+  SpeechResult,
+  VoiceCreated,
+  AudioInputFile,
   ProviderConnection,
   ResolvedModel,
   ResolvedProfile,
@@ -42,6 +49,7 @@ export interface UsageRecord {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  images: number;
   gpuSeconds: number;
   costUsd: number;
   latencyMs: number;
@@ -66,7 +74,7 @@ export interface GatewayOptions {
   usage: UsagePort;
   logger: GatewayLogger;
   /** Deadline for one provider call. */
-  timeoutMs?: { text: number; transcribe: number; discovery: number };
+  timeoutMs?: { text: number; transcribe: number; discovery: number; image?: number };
   /** Extra attempts on the same model for retryable errors. */
   maxRetries?: number;
   backoff?: BackoffOptions;
@@ -85,6 +93,26 @@ export interface TextRequest {
   /** Overrides the role's setting for this call. */
   maxOutputTokens?: number;
 }
+
+/** One drawn image: instructions, the references to follow, and its shape. */
+export interface ImageGenRequest {
+  system: string;
+  prompt: string;
+  references: readonly ImageInput[];
+  aspectRatio: string;
+  size: ImageSize;
+}
+
+/** One spoken line: words read exactly as written, `style` says how. */
+export interface SpeechGenRequest {
+  text: string;
+  style: string;
+  voice: string;
+}
+
+export type VoiceGenRequest = { displayName: string } & (
+  { kind: 'designed'; description: string } | { kind: 'replicated'; source: AudioInputFile; consent: AudioInputFile }
+);
 
 export interface AudioInput {
   bytes: Uint8Array;
@@ -112,7 +140,7 @@ export interface GatewayResult<T> {
   promptVersion: string;
 }
 
-type RawResult = AdapterResult | TranscribeResult;
+type RawResult = AdapterResult | TranscribeResult | ImageResult | SpeechResult | VoiceCreated;
 
 interface Plan<T> {
   role: AgentRole;
@@ -129,6 +157,18 @@ interface Plan<T> {
 }
 
 const NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** A request that shows the model images (or plays it audio) also needs a model that can read (or hear) them. */
+function textNeeds(req: TextRequest, base: Capability[]): Capability[] {
+  const needs = [...base];
+  if (req.messages.some((m) => (m.images?.length ?? 0) > 0)) needs.push('vision');
+  if (req.messages.some((m) => (m.audio?.length ?? 0) > 0)) needs.push('audio');
+  return needs;
+}
+
+function hasImages(req: TextRequest): boolean {
+  return req.messages.some((m) => (m.images?.length ?? 0) > 0 || (m.audio?.length ?? 0) > 0);
+}
 
 const CheckAnswer = z.object({ ok: z.boolean() });
 const CHECK_REQUEST: TextRequest = {
@@ -185,7 +225,9 @@ export class ModelGateway {
       maxRetryAfterMs: opts.maxRetryAfterMs ?? 20_000,
       breaker: opts.breaker ?? { failureThreshold: 5, cooldownMs: 30_000, now },
       limiter: opts.limiter ?? { concurrency: 32, maxQueue: 1_000 },
-      defaultMaxOutputTokens: opts.defaultMaxOutputTokens ?? 4_096,
+      // Reasoning models count their thinking against this cap, so it leaves room for it. It is a ceiling, not a cost:
+      // only tokens actually written are billed.
+      defaultMaxOutputTokens: opts.defaultMaxOutputTokens ?? 16_384,
       random: opts.random ?? Math.random,
       now,
     };
@@ -201,11 +243,11 @@ export class ModelGateway {
   ): Promise<GatewayResult<string>> {
     return this.#run(ctx, opts, {
       role,
-      needs: ['text'],
+      needs: textNeeds(req, ['text']),
       timeoutMs: this.#opts.timeoutMs.text,
       maxOutputTokens: req.maxOutputTokens,
       call: (adapter, model, settings, signal) =>
-        adapter.generate(model.connection, {
+        this.#withImages(adapter, model, req).generate(model.connection, {
           model: model.modelId,
           system: req.system,
           messages: req.messages,
@@ -214,7 +256,7 @@ export class ModelGateway {
         }),
       interpret: (raw, model) => {
         assertFinished(raw as AdapterResult, model);
-        return raw.text;
+        return (raw as AdapterResult).text;
       },
     });
   }
@@ -233,11 +275,11 @@ export class ModelGateway {
     const jsonSchema = toJsonSchema(schema);
     return this.#run(ctx, opts, {
       role,
-      needs: ['text', 'json'],
+      needs: textNeeds(req, ['text', 'json']),
       timeoutMs: this.#opts.timeoutMs.text,
       maxOutputTokens: req.maxOutputTokens,
       call: (adapter, model, settings, signal) =>
-        adapter.generate(model.connection, {
+        this.#withImages(adapter, model, req).generate(model.connection, {
           model: model.modelId,
           system: req.system,
           messages: req.messages,
@@ -247,7 +289,112 @@ export class ModelGateway {
         }),
       interpret: (raw, model) => {
         assertFinished(raw as AdapterResult, model);
-        return parseStructured(raw.text, schema, model);
+        return parseStructured((raw as AdapterResult).text, schema, model);
+      },
+    });
+  }
+
+  /**
+   * Draws one image. Same pipeline as text: role resolution, capability and budget guards, limits, retries with
+   * backoff, failover to the backup model, and metering (images and image tokens included).
+   */
+  generateImage(
+    role: AgentRole,
+    ctx: CallContext,
+    req: ImageGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<GeneratedImage>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: req.references.length > 0 ? ['image', 'vision'] : ['image'],
+      timeoutMs: this.#opts.timeoutMs.image ?? 240_000,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.generateImage) {
+          throw new GatewayError('capability', `${model.provider} cannot draw images here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.generateImage(model.connection, {
+          model: model.modelId,
+          system: req.system,
+          prompt: req.prompt,
+          references: req.references,
+          aspectRatio: req.aspectRatio,
+          size: req.size,
+          signal,
+        });
+      },
+      interpret: (raw, model) => {
+        const result = raw as ImageResult;
+        const opts = { provider: model.provider, model: model.modelId, requestId: result.requestId };
+        if (result.finish === 'filtered') throw new GatewayError('filtered', 'the provider blocked this image', opts);
+        if (result.finish === 'refusal') throw new GatewayError('refusal', 'the model declined to draw this', opts);
+        const first = result.images[0];
+        // A reply with words and no picture is a bad answer, retried like invalid JSON.
+        if (!first) throw new GatewayError('invalid_output', 'the model answered without an image', opts);
+        return first;
+      },
+    });
+  }
+
+  /** Speaks one line in a chosen voice. Metered on its audio tokens like any other call. */
+  speak(
+    role: AgentRole,
+    ctx: CallContext,
+    req: SpeechGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<{ audio: Uint8Array; mimeType: string }>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: ['tts'],
+      timeoutMs: this.#opts.timeoutMs.text,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.speak) {
+          throw new GatewayError('capability', `${model.provider} cannot speak here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.speak(model.connection, { model: model.modelId, ...req, signal });
+      },
+      interpret: (raw, model) => {
+        const r = raw as SpeechResult;
+        const o = { provider: model.provider, model: model.modelId, requestId: r.requestId };
+        if (r.finish === 'filtered') throw new GatewayError('filtered', 'the provider blocked this line', o);
+        if (r.finish === 'refusal') throw new GatewayError('refusal', 'the model declined to speak this line', o);
+        if (r.audio.byteLength === 0) throw new GatewayError('invalid_output', 'the model answered without audio', o);
+        return { audio: r.audio, mimeType: r.mimeType };
+      },
+    });
+  }
+
+  /** Creates a custom voice (designed from a description, or replicated with the speaker's consent). */
+  createVoice(
+    role: AgentRole,
+    ctx: CallContext,
+    req: VoiceGenRequest,
+    opts: CallOptions = {},
+  ): Promise<GatewayResult<{ voiceId: string; sample: AudioInputFile | null }>> {
+    return this.#run(ctx, opts, {
+      role,
+      needs: ['tts'],
+      timeoutMs: this.#opts.timeoutMs.text,
+      maxOutputTokens: undefined,
+      call: (adapter, model, _settings, signal) => {
+        if (!adapter.createVoice) {
+          throw new GatewayError('capability', `${model.provider} cannot create voices here`, {
+            provider: model.provider,
+            model: model.modelId,
+          });
+        }
+        return adapter.createVoice(model.connection, { model: model.modelId, ...req, signal } as never);
+      },
+      interpret: (raw) => {
+        const r = raw as VoiceCreated;
+        return { voiceId: r.voiceId, sample: r.sample };
       },
     });
   }
@@ -274,7 +421,7 @@ export class ModelGateway {
           signal,
         });
       },
-      interpret: (raw) => raw.text,
+      interpret: (raw) => (raw as TranscribeResult).text,
     });
   }
 
@@ -304,11 +451,41 @@ export class ModelGateway {
     if (model.capabilities.includes('text')) {
       return this.generateText('story_editor', ctx, CHECK_REQUEST, { profile: { ...profile, role: 'story_editor' } });
     }
+    if (model.capabilities.includes('tts')) {
+      // One word in a preset voice: about a second of audio, a fraction of a cent.
+      return this.speak(
+        'voice_actor',
+        ctx,
+        { text: 'Ready.', style: '', voice: 'Kore' },
+        {
+          profile: { ...profile, role: 'voice_actor' },
+        },
+      );
+    }
+    if (model.capabilities.includes('image')) {
+      // Drawing a test picture costs real money; image models also answer in words, so a few words prove the
+      // connection, the key and access to this exact model.
+      const textual: ResolvedModel = { ...model, capabilities: [...model.capabilities, 'text'] };
+      return this.generateText('story_editor', ctx, CHECK_REQUEST, {
+        profile: { ...profile, role: 'story_editor', primary: textual, params: { maxOutputTokens: 64 } },
+      });
+    }
     return this.transcribe(
       ctx,
       { bytes: silentWav(500), mimeType: 'audio/wav', fileName: 'check.wav' },
       { profile: { ...profile, role: 'transcriber' } },
     );
+  }
+
+  /** Refuses to send images to an adapter that would silently drop them. */
+  #withImages(adapter: ProviderAdapter, model: ResolvedModel, req: TextRequest): ProviderAdapter {
+    if (hasImages(req) && !adapter.imageInput) {
+      throw new GatewayError('capability', `${model.provider} cannot be given images or audio here`, {
+        provider: model.provider,
+        model: model.modelId,
+      });
+    }
+    return adapter;
   }
 
   breakerState(provider: Provider, modelId: string): 'closed' | 'open' | 'half_open' {
@@ -492,6 +669,7 @@ export class ModelGateway {
         cachedInputTokens: raw.usage.cachedInputTokens,
         outputTokens: raw.usage.outputTokens,
         reasoningTokens: raw.usage.reasoningTokens,
+        images: raw.usage.images,
         costUsd,
         outcome: error?.kind ?? 'ok',
         // Field paths and rule messages only, never the model's text.
@@ -524,6 +702,7 @@ export class ModelGateway {
       inputTokens: usage.inputTokens,
       cachedInputTokens: usage.cachedInputTokens,
       outputTokens: usage.outputTokens,
+      images: usage.images,
       gpuSeconds: usage.gpuSeconds,
       costUsd: cost.usd,
       latencyMs,

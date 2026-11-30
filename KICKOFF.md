@@ -675,26 +675,47 @@ All writes accept an `Idempotency-Key` header. Errors use RFC 9457 problem+json 
   - 99.9% of jobs complete without manual intervention.
   - PDF render under 60 s for 30 scenes.
 - **Environments:** local (`pnpm dev`) and the GCP VM.
-- **CI/CD:**
-  - GitHub Actions runs lint, typecheck, test and build, then builds the image tagged with the git SHA.
-  - **VM deploy:** `prisma migrate deploy` against `DATABASE_URL`, then `docker compose pull && docker compose up -d` on the VM. Rollback means redeploying the previous SHA.
+- **Releases (decided 28 Nov 2026): manual, no CI/CD for now.**
+  - Run `pnpm lint typecheck test build` locally before pushing. Push to a branch, deploy and check that branch on the VM, then merge to `main` and deploy `main`.
+  - **VM deploy:** check out the commit on the VM, build the image there tagged with the short git SHA, run `migrate`, then `up -d` (commands in "Deployment on GCP" below). Rollback means `up -d` with the previous SHA's image, which stays on the VM.
+  - The VM stores no GitHub credential. Code reaches it by `git pull` over SSH agent forwarding (`gcloud compute ssh gcu-vm -- -A`) or as a git bundle copied from a laptop.
+  - CI (GitHub Actions) and a registry come back when the team asks for them.
 
 ### Deployment on GCP
 
+*Status: live since 28 Nov 2026 at **https://34-47-152-109.sslip.io**. Verified: web healthy, worker running, `/readyz` 200, 5 migrations applied, S3 configured, Let's Encrypt certificate, http redirects to https, unauthenticated API returns 401.*
+
 | Piece | How it runs |
 |---|---|
-| Database | The existing Cloud SQL for PostgreSQL instance, one database `gcu`, TLS required, automated backups and point-in-time recovery |
-| VM | One Compute Engine VM (start with 4 vCPU / 16 GB) with Docker only. **No state on its disk** besides `.env` |
-| Containers (`infra/compose.vm.yml`) | `caddy` (HTTPS for your domain, SSE-friendly proxy) · `web` (the image with `ROLE=web`) · `worker` (the same image with `ROLE=worker`) |
-| Files | AWS S3 bucket (private) |
-| Config | `.env` on the VM with the eight variables, readable only by root |
-| Logs | Docker JSON logs (optionally shipped to Cloud Logging with the Ops Agent) |
+| GCP project | `gyan-cinematic-universe-516107`, region `asia-south1` (Mumbai, same as S3), zone `asia-south1-a` |
+| Database | The existing Cloud SQL for PostgreSQL instance (project `gmx-veril-ai`), one database `gcu`, TLS required, automated backups and point-in-time recovery. Reached through `DATABASE_URL` in `.env`; currently open to all networks (see Known limits) |
+| VM | `gcu-vm`: e2-medium (2 vCPU / 4 GB) with 2 GB swap, Debian 12, 50 GB balanced disk, shielded VM, Docker and Compose only. Static IP `34.47.152.109` (`gcu-ip`). Firewall `gcu-allow-web` opens 80 and 443. **No state on its disk** besides `.env` and the image cache. Sized for the build on the VM (peak about 2–3 GB); resize when modules 2–5 need it |
+| Containers (`infra/compose.vm.yml`) | `caddy` (HTTPS, SSE-friendly proxy) · `web` (the image with `ROLE=web`) · `worker` (the same image with `ROLE=worker`) |
+| Domain and TLS | `34-47-152-109.sslip.io`, a free wildcard DNS name that resolves to the VM's IP, so Caddy gets a real Let's Encrypt certificate. A purchased domain replaces it by changing `GCU_DOMAIN` (section 12) |
+| Files | AWS S3 bucket `gcu-bucket` (private, `ap-south-1`). Browsers upload straight to S3, so the bucket's CORS rules must list every site origin: today `https://34-47-152-109.sslip.io` and `http://localhost:5173`. **Add the new origin to the bucket's CORS before switching domains**, or uploads fail with a CORS error |
+| Config | `~/gcu/.env` on the VM with the eight variables, mode 600, `NODE_ENV=production`. Never committed, never in the image |
+| Logs | Docker JSON logs, 20 MB × 5 per container (optionally shipped to Cloud Logging with the Ops Agent) |
+
+**Release on the VM** (connect with `gcloud compute ssh gcu-vm --zone=asia-south1-a --project=gyan-cinematic-universe-516107 -- -A`):
+
+```bash
+cd ~/gcu && git fetch origin && git checkout <branch-or-main> && git pull --ff-only
+export GCU_DOMAIN=34-47-152-109.sslip.io GCU_IMAGE=gcu-app:$(git rev-parse --short HEAD)
+docker compose -f infra/compose.vm.yml build
+docker compose -f infra/compose.vm.yml run --rm migrate
+docker compose -f infra/compose.vm.yml up -d
+curl -fsS https://$GCU_DOMAIN/readyz
+# rollback: GCU_IMAGE=gcu-app:<previous-sha> docker compose -f infra/compose.vm.yml up -d
+```
+
+Never run `seed` against this database (it is already seeded). The first owner is set once with `docker compose -f infra/compose.vm.yml run --rm -it --entrypoint node web dist/bin/set-admin.js --email <email>`.
 
 **Rules that keep this production-grade (Rule 27):**
-- One CI-built image; nothing is installed or configured by hand.
+- One image per commit, tagged with its SHA and built from a clean checkout; nothing inside the containers is configured by hand.
 - No process keeps anything in memory or on local disk that another copy would need.
 - The same image and variables run unchanged on Cloud Run or more VMs.
 - **Known limits:** one VM is a single point of failure, and the in-process sign-in rate limits count per instance. Both are acceptable for the hackathon, but neither is the production setup (a shared limiter such as Redis comes with several instances).
+- **Security follow-ups after submission:** limit Cloud SQL's authorized networks to `34.47.152.109/32`, rotate the database password, and add the Cloud SQL server CA (`sslmode=verify-ca`).
 
 **Production path (same image; configuration changes only):** web on Cloud Run (at least 3 instances, SSE timeout 3600 s), workers on Cloud Run or several VMs, Cloud SQL high availability plus a read replica on private IP, a session-mode pooler, sign-in with row-level security, and a CDN for the static web build.
 
@@ -867,7 +888,7 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
   The sample now plans as 3 scenes and 19–20 shots, with all 13 dialogue lines verbatim (target 3 scenes, 17 shots).
 
 **Phase 7: Deploy and submit**
-- Deploy to the GCP VM (section 10): copy `.env`, run migrations, `docker compose up -d`, HTTPS on the domain, firewall allow-list.
+- Deploy to the GCP VM (section 10): copy `.env`, run migrations, `docker compose up -d`, HTTPS on the domain, firewall allow-list. *Done 28 Nov 2026: live at https://34-47-152-109.sslip.io, all checks green (section 10).*
 - Connect providers and enter prices in Settings on the deployed product.
 - Run both entry points on the sample pack (plus the voice note); save the PDFs and usage CSVs as the submitted outputs.
 - README: how to run, which models it calls, and where keys go (AI keys in Settings, encrypted in the database; the eight variables in `.env`).
@@ -909,16 +930,76 @@ Work phase by phase. Each phase ends with lint, typecheck and tests green and a 
 
 ---
 
+## 11b. Track 02: Characters, Locations & Shot Images ("Look" step)
+
+*Status (28 Nov 2026): built on branch `feat/track-02-images`; build, lint, format and every test green (end-to-end flow on Postgres with a fake image provider). One live Vertex image call succeeded; live use is blocked until the Google Cloud billing account is upgraded (see Setup).*
+
+**Flow (the Track 02 brief, sample pack `sample-packs/Track-02_…`):** a sixth step, Look, opens once the shot plan is locked.
+
+1. **Library:** one reference per character (full body, plain background, no text, 2:3) and per location (16:9, in the light of the scene it first appears in), drawn in parallel. Each is approved, fixed with a one-line comment (only that image is redrawn, with the previous version attached), or replaced by the creator's own upload.
+2. **Storyboards:** Scene 1 is boarded and approved first, so the look is fixed before the other scenes. One draft panel per shot, each drawn with the approved references of its characters and location. When the last panel is ready, code lays out the board (sharp: grid, shot ID, framing, action, exact dialogue) and the vision reviewer checks every panel against the plan and the references (verdict approve / check / fix and a note, plus notes across the board). The creator approves the board, or fixes one panel; the board is recomposed and reviewed again.
+3. **Final images:** one 2K 16:9 image per shot of an approved board, from its approved panel (composition) and the references (identity); a "check" note from the review goes into the prompt. Each is approved or fixed.
+4. **Export:** a zip in the sample pack's layout: `library/characters/*.png`, `library/locations/*.png`, `storyboards/S0n_storyboard.png` + `_review.pdf`, `keyframes/S0n_SHnn.png` + `settings.json`, and `usage-log.csv` with a TOTAL row and the cost per approved final image.
+
+**Architecture (same rules as the rest of this document):**
+
+- Provider `vertex` (Gemini on Vertex AI, billed to the workspace's own Google Cloud project): signs in with the VM's own service account through the metadata server (no secret), a service account key, or application default credentials, always exchanged for short-lived tokens at Google's fixed addresses. The Gemini API adapter (`gemini`, API key) can draw images too.
+- Gateway: `generateImage` with the same guards, retries, failover and metering as text; capabilities `image` and `vision`; image output tokens priced by `price_image_out_per_mtok`; images counted in the usage log.
+- Roles: `storyboarder` (draft panels, default `gemini-3.1-flash-image`, $0.50 / $3 / $60 per million tokens in / text out / image out), `illustrator` (references and final images, default `gemini-3-pro-image`, $2 / $12 / $120), `vision_reviewer` (default `gemini-3.1-pro-preview`, $2 / $0.20 cached / $12). Every default ships with its price; change models or prices in Settings.
+- Agents: `art-director.md` (character, location, panel, keyframe) and `board-reviewer.md` (review), sharing the `visual-continuity` skill.
+- Data: `look_images`, one row per version of one image (character, location, panel, board, keyframe), with status, S3 key, prompt, references, review, cost. `projects.look` holds the plan version, art direction and draft quality.
+- Jobs: `look.image.v2` (one per image version) and `look.board.v2` (compose and review a scene), 15-minute expiry, retries after 30 s then 60 s (image models limit requests per minute), at most 2 image jobs per worker at once. A failure after the retries marks that one image "Needs you" with a Try again button; it never blocks the project.
+- API: `/v1/projects/:id/look` (+ `/start`, `/style`, `/images/:imageId/decision`, `/images/:imageId/retry`, `/boards`, `/keyframes`, `/uploads`, `/uploads/confirm`, `/export`). Uploads use HMAC-signed tickets and presigned S3 PUTs; files are checked as images.
+- Runtime: the app image adds DejaVu fonts for board captions. Migrations `20261129000000_look_images` and `20261129000100_vertex_catalog`.
+
+**Setup before first use:**
+
+1. **Billing:** Gemini on Vertex needs a paid (upgraded) billing account; on a free trial every model answers "Access requires an eligible paid billing account". Upgraded 28 Nov 2026; remaining credits are used first. Some Flash text models were still refused right after the upgrade, which is why the reviewer default is `gemini-3.1-pro-preview`.
+2. **Sign-in without a key (decided 28 Nov 2026):** the organisation policy `iam.disableServiceAccountKeyCreation` forbids key files, so the VM runs as `gcu-vertex@gyan-cinematic-universe-516107.iam.gserviceaccount.com` (Vertex AI User only, scope cloud-platform) and the app gets short-lived tokens from the metadata server. In Settings › Providers › Google Cloud (Vertex AI) choose "Use this server’s Google identity" (it saves `{"type":"vm_service_account"}`, no secret). Locally, `gcloud auth application-default login` produces an `authorized_user` file that works too (add `quota_project_id`). A service account key file is still accepted where a policy allows one.
+3. Check the prices in Settings › Providers › Models (every default model ships priced; adjust if Google's rates change).
+4. Deploy the branch to the VM (`migrate` applies the two migrations), open a locked project, and run the sample plan end to end.
+
+## 11c. Track 03: Character Voice & Dialogue ("Voice" step)
+
+*Status (29 Nov 2026): built on branch `feat/track-03-voice` (from `feat/track-02-images`); build, lint, format and every test green (end-to-end flow on Postgres with a fake Vertex speaking, transcribing and reviewing; ffmpeg for real). Live preset text-to-speech on Vertex checked; custom voices are blocked by a Google quota (see Setup).*
+
+**Flow (the Track 03 brief):** a seventh step, Voice, opens once the shot plan is locked.
+
+1. **Cast:** one pass of the voice director picks a different Gemini preset voice for every speaking character from the plan's "personality and voice", with notes kept in every line (age, timbre, pace). Each character gets a short audition of their most demanding line. The creator approves it, asks for a different voice with a comment (the turned-down voice is never offered again), picks another preset from the list, describes a voice to design, or uploads a recording of a real voice plus the speaker's spoken consent (with a permission checkbox).
+2. **Lines:** once every voice is approved, every line of the locked plan is performed in script order, named `S03_SH03_L01` (shot plus place in the shot), with the exact words of the approved story and a direction built in code from the voice notes, the plan's delivery note, the shot's emotion, the shot's length and any retake note. Two takes a round; each take is checked cheapest first:
+   - **Length (code):** measured from the WAV; up to 15% too long is sped up with ffmpeg `atempo` (pitch unchanged), more is flagged.
+   - **Words (transcription + code):** the take is transcribed and compared word for word (case and punctuation aside). A take with a wrong word never goes further; if no take is exact, one more is drawn (at most 3 a round).
+   - **Emotion and voice (audio model):** only exact takes are heard by the voice director, with the approved audition for reference: emotion heard, matches direction, voice matches character, verdict approve / check / retake, note.
+   - The best take is chosen (exact words, then fits the shot, then the verdict). The creator approves it, picks the other take, or retakes the line with a one-line note: only that line is performed again.
+3. **Export:** a zip: `lines/S03_SH03_L01.mp3` (128 kbps mono), `voice-review.pdf` (file, line, direction, emotion heard, words and length, verdict, takes, approval), `cast.json`, and `usage-log.csv` with a TOTAL row and the cost per approved line.
+
+**Architecture:**
+
+- Gateway: capability `tts`; `speak` (Gemini TTS on Vertex: `responseModalities: AUDIO`, preset or custom voice, style prompt) and `createVoice` (Vertex voices API, designed or replicated), metered like every call; audio can be attached to text calls (the reviewer listens).
+- Roles: `voice_actor` (default `gemini-3.8-flash-tts`, $0.50 text in / $9 audio out per million tokens, 25 audio tokens a second), `audio_reviewer` (casting and listening, default `gemini-3.1-pro-preview`), and the existing `transcriber` (Vertex `gemini-3.5-transcribe`, $2 / $12, is in the catalogue; point the transcriber role at it in Settings when OpenAI is not connected).
+- Agent: `voice-director.md` (tasks `cast` and `review`, with the `house-style` skill). Words are always compared in code, never by a model.
+- Data: `voice_takes`, one row per take (audition or line; version = retake round, take = take within the round), with status, S3 key, direction, transcript, exact words, fits shot, fitted, review, chosen, cost. `projects.voice` holds the plan version and the cast.
+- Jobs: `voice.cast.v1` (cast all, or one character), `voice.take.v1` (one audition), `voice.line.v1` (one round of one line), 15-minute expiry, retries after 30 s then 60 s, at most 2 per worker at once. A failure after the retries marks that voice or line "Needs you" with Try again.
+- API: `/v1/projects/:id/voice` (+ `/start`, `PUT /cast/:characterId`, `/cast/:characterId/decision`, `/cast/:characterId/retry`, `/lines`, `/lines/:lineKey/decision`, `/lines/:lineKey/retry`, `/takes/:takeId/choose`, `/uploads`, `/recorded`, `/export`). Uploads use HMAC-signed tickets and presigned S3 PUTs; recordings are converted with ffmpeg before use.
+- Runtime: ffmpeg comes from the `ffmpeg-static` package (same binary on laptops and in the container). Migrations `20261129020000_voice_takes` and `20261129020100_voice_catalog`.
+
+**Setup before first use:**
+
+1. Vertex already connected for Track 02 is all preset voices need.
+2. **Custom voices (designed or recorded):** Google's quota "Global Voice creations requests per minute per project" is 0 on a new project, so every create answers 429 and the app says so on the card. Request an increase in Google Cloud console › IAM & Admin › Quotas (filter "Voice creations"); preset voices work meanwhile.
+3. Settings › Agents: if OpenAI is not connected, set the Transcriber to Vertex `gemini-3.5-transcribe`.
+4. Deploy the branch (`migrate` applies the two migrations), open a locked project, Voice › Cast the voices.
+
 ## 12. Open decisions (use these defaults until told otherwise)
 
 | Decision | Default for now |
 |---|---|
-| Deployment | **Decided:** one GCP Compute Engine VM running Docker Compose (Caddy + the app image as web and worker), the existing Cloud SQL for PostgreSQL, and AWS S3 for files. Production path in section 10 |
+| Deployment | **Decided:** one GCP Compute Engine VM (`gcu-vm`, e2-medium) running Docker Compose (Caddy + the app image as web and worker), the existing Cloud SQL for PostgreSQL, and AWS S3 for files. Manual releases, branch first then `main`; no CI/CD for now. Production path in section 10 |
 | Background jobs | **Decided:** `pg-boss` on the same Postgres database. No Temporal, Redis or PgBouncer |
 | Database connection | **Decided:** one `DATABASE_URL` in the git-ignored `.env`, used everywhere. The instance requires TLS (`sslmode=require`). It's reachable on a public IP for now; restrict its authorized networks to the VM, and use private IP in production |
 | Files | **Decided:** AWS S3; bucket and keys in `.env` (to be added) |
 | Region | The Cloud SQL instance's region for the VM; pick the S3 region closest to it |
-| Domain and TLS | A domain you own, pointed at the VM's static IP; Caddy issues the certificate |
+| Domain and TLS | **Now:** `34-47-152-109.sslip.io` (free, real certificate). **Later:** a domain you own; add an A record to `34.47.152.109`, add the new origin to the S3 bucket's CORS, set `GCU_DOMAIN` and run `up -d`; Caddy issues the certificate |
 | Models | **Decided:** whatever is configured in Settings (OpenAI, Anthropic, Gemini, Ollama), including for the judged run. Seeded with the OpenAI-only preset. Every model in use must have prices in Settings, so cost per shot is exact |
 | Target size per project | Up to 30 scenes, 3–6 s shots; the sample is 3 scenes, 17 shots, 73 s; make both configurable |
 | Detail level | `core` by default; `extended` only on request |

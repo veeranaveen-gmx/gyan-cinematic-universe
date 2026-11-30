@@ -11,6 +11,14 @@ describe('loadConfig', () => {
     expect(config.appSecret).toHaveLength(32);
   });
 
+  it('switches the bonus tracks with BONUS_TRACKS: all on by default, off for the planner only', () => {
+    expect(loadConfig({ ...base }).tracks).toEqual({ look: true, voice: true });
+    expect(loadConfig({ ...base, BONUS_TRACKS: 'off' }).tracks).toEqual({ look: false, voice: false });
+    expect(loadConfig({ ...base, BONUS_TRACKS: '' }).tracks).toEqual({ look: false, voice: false });
+    expect(loadConfig({ ...base, BONUS_TRACKS: 'Look' }).tracks).toEqual({ look: true, voice: false });
+    expect(() => loadConfig({ ...base, BONUS_TRACKS: 'look,video' })).toThrow(ConfigError);
+  });
+
   it('treats empty S3 values as not set and builds storage when all four are present', () => {
     expect(loadConfig({ ...base, S3_BUCKET: '', S3_REGION: '' }).storage).toBeNull();
     const config = loadConfig({

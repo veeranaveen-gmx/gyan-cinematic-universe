@@ -22,11 +22,26 @@ export async function effectiveModels(db: Db, tenantId: string): Promise<ModelRo
     orderBy: [{ provider: 'asc' }, { modelId: 'asc' }],
   });
   const byKey = new Map<string, ModelRow>();
+  const global = new Map<string, ModelRow>();
   for (const row of rows) {
+    if (row.tenantId === null) global.set(modelKey(row), row);
     const existing = byKey.get(modelKey(row));
     if (!existing || (existing.tenantId === null && row.tenantId !== null)) byKey.set(modelKey(row), row);
   }
-  return [...byKey.values()];
+  // A workspace copy (found by discovery before the catalogue listed the model) keeps the catalogue's prices for any
+  // price it does not set itself, so its calls are never counted as unpriced.
+  return [...byKey.values()].map((row) => {
+    const g = row.tenantId === null ? undefined : global.get(modelKey(row));
+    if (!g) return row;
+    return {
+      ...row,
+      priceInPerMtok: row.priceInPerMtok ?? g.priceInPerMtok,
+      priceCachedInPerMtok: row.priceCachedInPerMtok ?? g.priceCachedInPerMtok,
+      priceOutPerMtok: row.priceOutPerMtok ?? g.priceOutPerMtok,
+      priceImageOutPerMtok: row.priceImageOutPerMtok ?? g.priceImageOutPerMtok,
+      gpuSecondPrice: row.gpuSecondPrice ?? g.gpuSecondPrice,
+    };
+  });
 }
 
 export async function effectiveProfiles(db: Db, tenantId: string): Promise<Map<AgentRole, ProfileRow>> {
@@ -56,6 +71,7 @@ export function pricingOf(row: ModelRow): ModelPricing {
     cachedInPerMTok: num(row.priceCachedInPerMtok),
     outPerMTok: num(row.priceOutPerMtok),
     gpuSecond: num(row.gpuSecondPrice),
+    imageOutPerMTok: num(row.priceImageOutPerMtok),
   };
 }
 
@@ -63,6 +79,8 @@ export function pricingOf(row: ModelRow): ModelPricing {
 export function isUnpriced(row: ModelRow): boolean {
   const p = pricingOf(row);
   if (row.provider === 'ollama') return p.gpuSecond === null && (p.inPerMTok === null || p.outPerMTok === null);
+  // A model that draws must also price its image tokens, or cost per final image reads low.
+  if (capabilitiesOf(row).includes('image') && p.imageOutPerMTok === null) return true;
   return p.inPerMTok === null || p.outPerMTok === null;
 }
 
@@ -99,6 +117,7 @@ export function modelView(row: ModelRow, connections: ReadonlyMap<string, Connec
     priceCachedInPerMTok: p.cachedInPerMTok,
     priceOutPerMTok: p.outPerMTok,
     gpuSecondPrice: p.gpuSecond,
+    priceImageOutPerMTok: p.imageOutPerMTok,
     enabled: row.enabled,
     unpriced: isUnpriced(row),
     scope: row.tenantId === null ? ('platform' as const) : ('workspace' as const),

@@ -34,6 +34,21 @@ import type {
   UpdateProjectRequest,
   UploadView,
   WorkspaceDefaults,
+  BoardStartRequest,
+  KeyframeStartRequest,
+  LookDecisionRequest,
+  LookExportView,
+  LookStartRequest,
+  LookUploadRequest,
+  LookUploadTicket,
+  LookView,
+  VoiceCastRequest,
+  VoiceDecisionRequest,
+  VoiceExportView,
+  VoiceRecordedRequest,
+  VoiceUploadRequest,
+  VoiceUploadTicket,
+  VoiceView,
 } from '@gcu/shared';
 import { client } from './client';
 import type {
@@ -119,6 +134,54 @@ export const exportApi = {
   /** Attachments, opened by the browser rather than fetched. */
   usageCsvUrl: (projectId: string) => `${project(projectId)}/usage.csv`,
   perShotCsvUrl: (projectId: string) => `${project(projectId)}/usage-per-shot.csv`,
+};
+
+/** Track 02: characters, locations and shot images. Image work runs in the background; the screen follows SSE. */
+export const lookApi = {
+  get: (projectId: string, o: ReadOptions = {}) => client.request<LookView>(`${project(projectId)}/look`, o),
+  start: (projectId: string, body: LookStartRequest, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/start`, body, o),
+  setStyle: (projectId: string, style: string, o: WriteOptions) =>
+    write<LookView>('PUT', `${project(projectId)}/look/style`, { style }, o),
+  decide: (projectId: string, imageId: string, body: LookDecisionRequest, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/images/${enc(imageId)}/decision`, body, o),
+  retry: (projectId: string, imageId: string, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/images/${enc(imageId)}/retry`, undefined, o),
+  boards: (projectId: string, body: BoardStartRequest, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/boards`, body, o),
+  keyframes: (projectId: string, body: KeyframeStartRequest, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/keyframes`, body, o),
+  uploadTicket: (projectId: string, body: LookUploadRequest, o: WriteOptions) =>
+    write<LookUploadTicket>('POST', `${project(projectId)}/look/uploads`, body, o),
+  confirmUpload: (projectId: string, token: string, o: WriteOptions) =>
+    write<LookView>('POST', `${project(projectId)}/look/uploads/confirm`, { token }, o, PROCESS_TIMEOUT_MS),
+  export: (projectId: string, o: WriteOptions) =>
+    write<LookExportView>('POST', `${project(projectId)}/look/export`, undefined, o, PROCESS_TIMEOUT_MS),
+};
+
+export const voiceApi = {
+  get: (projectId: string, o: ReadOptions = {}) => client.request<VoiceView>(`${project(projectId)}/voice`, o),
+  start: (projectId: string, o: WriteOptions) => write<VoiceView>('POST', `${project(projectId)}/voice/start`, {}, o),
+  setCast: (projectId: string, characterId: string, body: VoiceCastRequest, o: WriteOptions) =>
+    write<VoiceView>('PUT', `${project(projectId)}/voice/cast/${enc(characterId)}`, body, o),
+  decideCast: (projectId: string, characterId: string, body: VoiceDecisionRequest, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/cast/${enc(characterId)}/decision`, body, o),
+  retryCast: (projectId: string, characterId: string, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/cast/${enc(characterId)}/retry`, undefined, o),
+  startLines: (projectId: string, lineKeys: string[] | undefined, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/lines`, lineKeys ? { lineKeys } : {}, o),
+  decideLine: (projectId: string, lineKey: string, body: VoiceDecisionRequest, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/lines/${enc(lineKey)}/decision`, body, o),
+  retryLine: (projectId: string, lineKey: string, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/lines/${enc(lineKey)}/retry`, undefined, o),
+  chooseTake: (projectId: string, takeId: string, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/takes/${enc(takeId)}/choose`, undefined, o),
+  uploadTicket: (projectId: string, body: VoiceUploadRequest, o: WriteOptions) =>
+    write<VoiceUploadTicket>('POST', `${project(projectId)}/voice/uploads`, body, o),
+  useRecording: (projectId: string, body: VoiceRecordedRequest, o: WriteOptions) =>
+    write<VoiceView>('POST', `${project(projectId)}/voice/recorded`, body, o, PROCESS_TIMEOUT_MS),
+  export: (projectId: string, o: WriteOptions) =>
+    write<VoiceExportView>('POST', `${project(projectId)}/voice/export`, undefined, o, PROCESS_TIMEOUT_MS),
 };
 
 export const uploadsApi = {

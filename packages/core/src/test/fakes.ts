@@ -16,7 +16,7 @@ export function model(over: Partial<ResolvedModel> = {}): ResolvedModel {
     modelId: 'gpt-6.2-sol',
     capabilities: ['text', 'json'],
     maxOutputTokens: null,
-    pricing: { inPerMTok: 2, cachedInPerMTok: 0.2, outPerMTok: 8, gpuSecond: null },
+    pricing: { inPerMTok: 2, cachedInPerMTok: 0.2, outPerMTok: 8, gpuSecond: null, imageOutPerMTok: null },
     connection: { apiKey: 'sk-test-key', baseUrl: null },
     ...over,
   };
