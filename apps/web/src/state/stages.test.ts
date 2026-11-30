@@ -64,6 +64,13 @@ describe('stage to stepper mapping', () => {
     expect(homeStep('COMPLETED')).toBe('export');
   });
 
+  it('leaves switched-off bonus steps out of the stepper', () => {
+    const ids = (t: { look: boolean; voice: boolean }) => stepViews({ stage: 'LOCKED' }, 'plan', t).map((v) => v.id);
+    expect(ids({ look: false, voice: false })).toEqual(['input', 'story', 'intent', 'plan', 'export']);
+    expect(ids({ look: true, voice: false })).toEqual(['input', 'story', 'intent', 'plan', 'export', 'look']);
+    expect(ids({ look: false, voice: true })).toEqual(['input', 'story', 'intent', 'plan', 'export', 'voice']);
+  });
+
   it('places NEEDS_PERSON by whether the story was approved', () => {
     expect(reachedStep('EXTRACTING')).toBe(2);
     expect(reachedStep('NEEDS_PERSON', null)).toBe(1);

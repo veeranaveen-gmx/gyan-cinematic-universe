@@ -225,7 +225,9 @@ export class ModelGateway {
       maxRetryAfterMs: opts.maxRetryAfterMs ?? 20_000,
       breaker: opts.breaker ?? { failureThreshold: 5, cooldownMs: 30_000, now },
       limiter: opts.limiter ?? { concurrency: 32, maxQueue: 1_000 },
-      defaultMaxOutputTokens: opts.defaultMaxOutputTokens ?? 4_096,
+      // Reasoning models count their thinking against this cap, so it leaves room for it. It is a ceiling, not a cost:
+      // only tokens actually written are billed.
+      defaultMaxOutputTokens: opts.defaultMaxOutputTokens ?? 16_384,
       random: opts.random ?? Math.random,
       now,
     };

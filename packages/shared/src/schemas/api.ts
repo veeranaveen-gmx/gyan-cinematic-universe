@@ -621,6 +621,8 @@ export interface SessionUser {
 /** GET /v1/auth/session: the signed-in user, or null (the browser then shows the sign-in page). */
 export interface SessionResponse {
   user: SessionUser | null;
+  /** Steps after the locked plan that this deployment has switched on (BONUS_TRACKS). Missing means all on. */
+  tracks?: { look: boolean; voice: boolean };
 }
 
 export interface AdminUserView {

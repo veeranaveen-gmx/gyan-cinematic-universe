@@ -37,6 +37,8 @@ export interface ApiDeps {
   resolveHost?: (host: string) => Promise<string[]>;
   /** Sign-in and sign-up rate limits; tests pass their own. */
   authLimits?: AuthLimits;
+  /** Bonus steps switched on (BONUS_TRACKS). A step that is off has no routes, so it cannot be used. Default: all on. */
+  tracks?: { look: boolean; voice: boolean };
 }
 
 /**
@@ -66,12 +68,13 @@ export function apiRoutes(deps: ApiDeps) {
     installAuth(app, deps.db);
     installIdempotency(app, deps.db);
     installRequestDeadline(app);
-    await app.register(authRoutes(deps.db, deps.authLimits));
+    const tracks = deps.tracks ?? { look: true, voice: true };
+    await app.register(authRoutes(deps.db, deps.authLimits, tracks));
     await app.register(userRoutes(deps.db));
     await app.register(settingsRoutes(deps));
     await app.register(projectRoutes(deps.projects, deps.plans, deps.exports, deps.queue, deps.hub));
     await app.register(uploadRoutes(deps.db, deps.storage, deps.gateway));
-    await app.register(lookRoutes(deps.look));
-    await app.register(voiceRoutes(deps.voice));
+    if (tracks.look) await app.register(lookRoutes(deps.look));
+    if (tracks.voice) await app.register(voiceRoutes(deps.voice));
   };
 }

@@ -76,10 +76,13 @@ export interface StepView {
 export function stepViews(
   project: (Pick<ProjectSummary, 'stage'> & { approvedStoryVersion?: number | null }) | null,
   screen: StepId,
+  tracks: { look: boolean; voice: boolean } = { look: true, voice: true },
 ): StepView[] {
   const reached = project ? reachedStep(project.stage, project.approvedStoryVersion ?? null) : 0;
   const completed = project?.stage === 'COMPLETED';
-  return STEPS.map((s, index) => {
+  // A bonus step switched off for this deployment is left out of the stepper; it sits after every core step.
+  const shown = STEPS.filter((s) => (s.id === 'look' ? tracks.look : s.id === 'voice' ? tracks.voice : true));
+  return shown.map((s, index) => {
     const afterLock = AFTER_LOCK.has(s.id);
     const done = project !== null && !afterLock && (index < reached || (completed && index === reached));
     const status: StepStatus = s.id === screen ? 'current' : done ? 'done' : '';

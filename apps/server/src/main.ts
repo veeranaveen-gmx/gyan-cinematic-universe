@@ -123,6 +123,7 @@ if (role === 'web' || role === 'all') {
       queue,
       hub,
       storage,
+      tracks: config.tracks,
     }),
   });
   await app.listen({ host: '0.0.0.0', port: config.port });

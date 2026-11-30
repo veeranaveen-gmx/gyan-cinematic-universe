@@ -155,6 +155,7 @@ describe.skipIf(!url)('sign-in, sign-up and Manage users (database)', () => {
     });
     expect((await app.inject({ method: 'GET', url: '/v1/auth/session' })).json<SessionResponse>()).toEqual({
       user: null,
+      tracks: { look: true, voice: true },
     });
   });
 

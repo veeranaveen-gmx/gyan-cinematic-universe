@@ -92,11 +92,15 @@ async function startSession(db: Db, request: FastifyRequest, reply: FastifyReply
 }
 
 /** Sign up, sign in, sign out, and who is signed in. Passwords are only ever stored as scrypt hashes. */
-export function authRoutes(db: Db, limits: AuthLimits = defaultAuthLimits()) {
+export function authRoutes(
+  db: Db,
+  limits: AuthLimits = defaultAuthLimits(),
+  tracks: NonNullable<SessionResponse['tracks']> = { look: true, voice: true },
+) {
   return async function register(app: FastifyInstance): Promise<void> {
     app.get('/v1/auth/session', async (request): Promise<SessionResponse> => {
-      if (!request.actor) return { user: null };
-      return { user: await sessionUser(db, request.actor.userId) };
+      if (!request.actor) return { user: null, tracks };
+      return { user: await sessionUser(db, request.actor.userId), tracks };
     });
 
     app.post('/v1/auth/signup', async (request, reply): Promise<SessionResponse> => {
