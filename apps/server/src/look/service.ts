@@ -47,7 +47,7 @@ import {
 import { projectScope, type Actor } from '../actor.js';
 import { publish } from '../events/bus.js';
 import { joinLines } from '../export/pdf.js';
-import { JOB_RETRY_LIMIT, QUEUES, type JobQueue, type ProjectJob } from '../jobs/queue.js';
+import { QUEUES, retryLimitFor, type JobQueue, type ProjectJob } from '../jobs/queue.js';
 import type { Logger } from '../logger.js';
 import { HttpProblem } from '../problems.js';
 import type { PlanService } from '../projects/plan-service.js';
@@ -105,6 +105,9 @@ const UPLOAD_TTL_MS = 15 * 60 * 1000;
 /** About 1,500 prompt tokens (text plus references) and 1,120 image tokens for a 1K–2K image. */
 const EST_IN_TOKENS = 1_500;
 const EST_IMAGE_TOKENS = 1_120;
+/** GPT-Image-2.6 Sunburst at "high", about 1 MP, measured: 1,000–1,800 output tokens; each reference about 1,000 in. */
+const EST_GPT_IMAGE_TOKENS = 1_800;
+const EST_GPT_IMAGE_REF_TOKENS = 2_000;
 const EST_REVIEW_IN = 12_000;
 const EST_REVIEW_OUT = 1_500;
 
@@ -436,7 +439,11 @@ export class LookService {
     const profile = await this.d.config.resolveProfile(tenantId, role);
     const p = profile?.primary.pricing;
     if (!p || p.inPerMTok === null || p.imageOutPerMTok === null) return null;
-    return (EST_IN_TOKENS * p.inPerMTok + EST_IMAGE_TOKENS * p.imageOutPerMTok) / 1e6;
+    // GPT Image bills reference images at their own input rate and the picture at its own output rate.
+    const gptImage = profile.primary.provider === 'openai';
+    const imageTokens = gptImage ? EST_GPT_IMAGE_TOKENS : EST_IMAGE_TOKENS;
+    const refTokens = gptImage ? EST_GPT_IMAGE_REF_TOKENS * (p.imageInPerMTok ?? p.inPerMTok) : 0;
+    return (EST_IN_TOKENS * p.inPerMTok + refTokens + imageTokens * p.imageOutPerMTok) / 1e6;
   }
 
   async #estimates(tenantId: string, plan: PlanView): Promise<LookView['estimates']> {
@@ -843,7 +850,7 @@ export class LookService {
       await run();
     } catch (e) {
       const permanent = isGatewayError(e) && !e.retryable && !e.failover;
-      if (!permanent && retryCount < JOB_RETRY_LIMIT) throw e;
+      if (!permanent && retryCount < retryLimitFor(e)) throw e;
       const message = isGatewayError(e)
         ? e.kind === 'rate_limited' || e.kind === 'quota'
           ? 'Google’s per-minute limit for this image model was reached. Try again in a minute.'

@@ -60,6 +60,8 @@ export interface Usage {
   audioSeconds: number;
   /** Part of outputTokens spent on drawn images, billed at the image output price. */
   imageOutputTokens: number;
+  /** Part of inputTokens that were reference images, billed at the image input price when the model has one. */
+  imageInputTokens: number;
   /** Images returned by the call. */
   images: number;
 }
@@ -72,6 +74,7 @@ export const ZERO_USAGE: Usage = {
   gpuSeconds: 0,
   audioSeconds: 0,
   imageOutputTokens: 0,
+  imageInputTokens: 0,
   images: 0,
 };
 
@@ -205,6 +208,8 @@ export interface ModelPricing {
   gpuSecond: number | null;
   /** Image output tokens; null bills drawn images as unpriced. */
   imageOutPerMTok: number | null;
+  /** Image input tokens (reference images); null bills them at the normal input price. */
+  imageInPerMTok?: number | null;
 }
 
 export interface ResolvedModel {

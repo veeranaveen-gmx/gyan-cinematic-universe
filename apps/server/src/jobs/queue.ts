@@ -39,6 +39,25 @@ export interface ProjectJob {
 /** Automatic retries for model jobs before a person is asked (KICKOFF.md section 4, job rules). */
 export const JOB_RETRY_LIMIT = 2;
 
+/**
+ * Image and voice jobs that a provider turned away with a per-minute limit (HTTP 429) keep waiting their turn this
+ * many times. The limit clears within a minute, so it is a queue to wait in rather than a failure: with the queue's
+ * backoff (20 s doubling, capped at 3 min) that is roughly 15 minutes before a person is asked. Other errors still
+ * stop after JOB_RETRY_LIMIT.
+ */
+export const RATE_LIMIT_RETRY_LIMIT = 8;
+const MEDIA_RETRY_DELAY_S = 20;
+const MEDIA_RETRY_DELAY_MAX_S = 180;
+
+/** How many automatic retries this error earns: a per-minute limit earns more, since it clears by itself. */
+export function retryLimitFor(e: unknown): number {
+  return isRateLimited(e) ? RATE_LIMIT_RETRY_LIMIT : JOB_RETRY_LIMIT;
+}
+
+function isRateLimited(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'rate_limited';
+}
+
 export interface JobQueue {
   /**
    * Sends inside `tx`, so the job exists only if the stage change that created it commits. Sending work that is
@@ -74,14 +93,19 @@ const LONG_QUEUES: ReadonlySet<string> = new Set([
 
 export async function createQueues(boss: PgBoss): Promise<void> {
   for (const name of Object.values(QUEUES)) {
-    await boss.createQueue(name, {
-      policy: 'exclusive',
-      retryLimit: JOB_RETRY_LIMIT,
+    const media = LONG_QUEUES.has(name);
+    const options = {
+      // Media jobs may wait out a provider's per-minute limit; the service gives up early on any other error.
+      retryLimit: media ? RATE_LIMIT_RETRY_LIMIT : JOB_RETRY_LIMIT,
       // Image providers count requests per minute: an immediate retry would hit the same limit.
-      retryDelay: LONG_QUEUES.has(name) ? 30 : 5,
+      retryDelay: media ? MEDIA_RETRY_DELAY_S : 5,
       retryBackoff: true,
+      ...(media ? { retryDelayMax: MEDIA_RETRY_DELAY_MAX_S } : {}),
       // Model jobs time out after 5 minutes (KICKOFF.md section 4); the job's signal then aborts its model calls.
-      expireInSeconds: LONG_QUEUES.has(name) ? 900 : 300,
-    });
+      expireInSeconds: media ? 900 : 300,
+    };
+    await boss.createQueue(name, { policy: 'exclusive', ...options });
+    // createQueue leaves an existing queue as it was, so a deploy that changes these settings applies them here.
+    await boss.updateQueue(name, options);
   }
 }

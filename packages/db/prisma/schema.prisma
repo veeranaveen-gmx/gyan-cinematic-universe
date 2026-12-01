@@ -481,6 +481,8 @@ model Model {
   gpuSecondPrice       Decimal?       @map("gpu_second_price") @db.Decimal(12, 6)
   /// Image output tokens (Gemini image models); NULL marks drawn images unpriced.
   priceImageOutPerMtok Decimal?       @map("price_image_out_per_mtok") @db.Decimal(12, 6)
+  /// Image input tokens (reference images, GPT Image); NULL bills them at the normal input price.
+  priceImageInPerMtok  Decimal?       @map("price_image_in_per_mtok") @db.Decimal(12, 6)
   enabled              Boolean        @default(true)
   discoveredAt         DateTime       @default(now()) @map("discovered_at") @db.Timestamptz(3)
   tenant               Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)

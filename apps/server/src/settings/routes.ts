@@ -29,6 +29,7 @@ import { monthKey, type PrismaGatewayStore } from '../gateway/store.js';
 import { HttpProblem, parseBody } from '../problems.js';
 import { checkBaseUrl } from './base-url.js';
 import {
+  capabilitiesOf,
   connectionOf,
   connectionsByProvider,
   effectiveModels,
@@ -454,10 +455,14 @@ export function settingsRoutes(deps: SettingsDeps) {
         models,
         [...profiles.values()].map((p) => p.primaryModelId),
       );
-      for (const p of profiles.values()) {
-        const m = lookup(p.primaryModelId);
-        if (m?.provider === provider) return m;
-      }
+      // A model that answers in words first: the check then costs a few tokens, and an image-only model (GPT Image
+      // has no text endpoint) is never asked to chat.
+      const inUse = [...profiles.values()]
+        .map((p) => lookup(p.primaryModelId))
+        .filter((m): m is ModelRow => m?.provider === provider);
+      const speaks = (m: ModelRow) => capabilitiesOf(m).some((c) => c === 'json' || c === 'text');
+      const used = inUse.find(speaks) ?? inUse[0];
+      if (used) return used;
       const ofProvider = models.filter((m) => m.provider === provider);
       const pick = (cap: Capability) =>
         found.find((d) => d.capabilities.includes(cap) && ofProvider.some((m) => m.modelId === d.modelId));

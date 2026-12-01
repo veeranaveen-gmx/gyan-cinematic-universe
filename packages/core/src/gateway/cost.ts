@@ -22,7 +22,11 @@ export function computeCost(usage: Usage, pricing: ModelPricing): Cost {
   };
 
   const cached = Math.min(usage.cachedInputTokens, usage.inputTokens);
-  charge(usage.inputTokens - cached, pricing.inPerMTok, PER_MTOK);
+  // Reference images have their own input rate on some models (GPT Image); without one they are ordinary input.
+  const imageIn =
+    pricing.imageInPerMTok != null ? Math.min(usage.imageInputTokens ?? 0, usage.inputTokens - cached) : 0;
+  charge(imageIn, pricing.imageInPerMTok ?? null, PER_MTOK);
+  charge(usage.inputTokens - cached - imageIn, pricing.inPerMTok, PER_MTOK);
   charge(cached, pricing.cachedInPerMTok ?? pricing.inPerMTok, PER_MTOK);
   const imageTokens = Math.min(usage.imageOutputTokens, usage.outputTokens);
   charge(usage.outputTokens - imageTokens, pricing.outPerMTok, PER_MTOK);

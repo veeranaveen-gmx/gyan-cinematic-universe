@@ -39,6 +39,7 @@ export async function effectiveModels(db: Db, tenantId: string): Promise<ModelRo
       priceCachedInPerMtok: row.priceCachedInPerMtok ?? g.priceCachedInPerMtok,
       priceOutPerMtok: row.priceOutPerMtok ?? g.priceOutPerMtok,
       priceImageOutPerMtok: row.priceImageOutPerMtok ?? g.priceImageOutPerMtok,
+      priceImageInPerMtok: row.priceImageInPerMtok ?? g.priceImageInPerMtok,
       gpuSecondPrice: row.gpuSecondPrice ?? g.gpuSecondPrice,
     };
   });
@@ -72,6 +73,7 @@ export function pricingOf(row: ModelRow): ModelPricing {
     outPerMTok: num(row.priceOutPerMtok),
     gpuSecond: num(row.gpuSecondPrice),
     imageOutPerMTok: num(row.priceImageOutPerMtok),
+    imageInPerMTok: num(row.priceImageInPerMtok),
   };
 }
 

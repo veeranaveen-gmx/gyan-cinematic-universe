@@ -4,7 +4,7 @@ import type { AdapterRequest, ProviderConnection } from '../types.js';
 import { anthropicAdapter } from './anthropic.js';
 import { geminiAdapter } from './gemini.js';
 import { ollamaAdapter } from './ollama.js';
-import { openAiAdapter, openAiCapabilities } from './openai.js';
+import { openAiAdapter, openAiCapabilities, openAiImageSize } from './openai.js';
 
 const conn: ProviderConnection = { apiKey: 'sk-test-0000', baseUrl: null };
 const schema = {
@@ -157,7 +157,99 @@ describe('openai', () => {
     expect(openAiCapabilities('gpt-6.2-sol')).toEqual(['text', 'json']);
     expect(openAiCapabilities('gpt-transcribe')).toEqual(['audio']);
     expect(openAiCapabilities('text-embedding-3-large')).toBeNull();
-    expect(openAiCapabilities('gpt-image-2')).toBeNull();
+    expect(openAiCapabilities('gpt-image-2.6-sunburst')).toEqual(['image', 'vision']);
+    expect(openAiCapabilities('dall-e-3')).toBeNull();
+    expect(openAiCapabilities('chatgpt-image-latest')).toBeNull();
+  });
+
+  it('picks a legal GPT Image size for each aspect ratio and size class', () => {
+    expect(openAiImageSize('16:9', '2K')).toBe('2048x1152');
+    expect(openAiImageSize('1:1', '1K')).toBe('1024x1024');
+    expect(openAiImageSize('16:9', '4K')).toBe('3840x2160');
+    for (const ratio of ['16:9', '9:16', '2.39:1', '4:3', '1:1', '2:3', '5:1', 'bad']) {
+      for (const size of ['1K', '2K', '4K'] as const) {
+        const [w, h] = openAiImageSize(ratio, size).split('x').map(Number) as [number, number];
+        expect(w % 16).toBe(0);
+        expect(h % 16).toBe(0);
+        expect(Math.max(w, h)).toBeLessThanOrEqual(3840);
+        expect(w * h).toBeGreaterThanOrEqual(655_360);
+        expect(w * h).toBeLessThanOrEqual(8_294_400);
+        expect(Math.max(w / h, h / w)).toBeLessThanOrEqual(3.01);
+      }
+    }
+  });
+
+  it('draws without references through generations, with the system prompt folded in', async () => {
+    const png = Buffer.from('fake-png').toString('base64');
+    const s = stub([
+      json({
+        data: [{ b64_json: png }],
+        usage: { input_tokens: 300, input_tokens_details: { text_tokens: 300, image_tokens: 0 }, output_tokens: 6000 },
+      }),
+    ]);
+    const out = await openAiAdapter.generateImage!(conn, {
+      model: 'gpt-image-2.6-sunburst',
+      system: 'You draw storyboards.',
+      prompt: 'A boy on a hill.',
+      references: [],
+      aspectRatio: '16:9',
+      size: '1K',
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(s.calls[0]?.url).toBe('https://api.openai.com/v1/images/generations');
+    const body = sentBody(s);
+    expect(body).toMatchObject({ model: 'gpt-image-2.6-sunburst', quality: 'high', n: 1, output_format: 'png' });
+    expect(String(body.prompt)).toBe('You draw storyboards.\n\nA boy on a hill.');
+    expect(Buffer.from(out.images[0]!.data).toString()).toBe('fake-png');
+    expect(out.usage).toMatchObject({ inputTokens: 300, outputTokens: 6000, imageOutputTokens: 6000, images: 1 });
+  });
+
+  it('sends reference images to the edits endpoint, labelled in order in the prompt', async () => {
+    const s = stub([
+      json({
+        data: [{ b64_json: Buffer.from('x').toString('base64') }],
+        usage: {
+          input_tokens: 2300,
+          input_tokens_details: { text_tokens: 300, image_tokens: 2000 },
+          output_tokens: 6000,
+        },
+      }),
+    ]);
+    const out = await openAiAdapter.generateImage!(conn, {
+      model: 'gpt-image-2.6-sunburst',
+      system: 'sys',
+      prompt: 'Shot S01_SH02.',
+      references: [
+        { label: 'Reference: Boy (character sheet)', mimeType: 'image/png', data: new Uint8Array([1]) },
+        { label: 'Reference: Hill (location)', mimeType: 'image/png', data: new Uint8Array([2]) },
+      ],
+      aspectRatio: '16:9',
+      size: '2K',
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(s.calls[0]?.url).toBe('https://api.openai.com/v1/images/edits');
+    const form = s.calls[0]?.init.body as FormData;
+    expect(form.getAll('image[]')).toHaveLength(2);
+    expect(form.get('size')).toBe('2048x1152');
+    expect(String(form.get('prompt'))).toContain('1. Reference: Boy (character sheet)\n2. Reference: Hill (location)');
+    expect(out.usage).toMatchObject({ inputTokens: 2300, imageInputTokens: 2000 });
+  });
+
+  it('treats an image safety block as filtered, so it is neither retried nor sent to the backup', async () => {
+    stub([
+      json({ error: { type: 'image_generation_user_error', code: 'moderation_blocked', message: 'blocked' } }, 400),
+    ]);
+    await expect(
+      openAiAdapter.generateImage!(conn, {
+        model: 'gpt-image-2.6-sunburst',
+        system: 's',
+        prompt: 'p',
+        references: [],
+        aspectRatio: '1:1',
+        size: '1K',
+        signal: AbortSignal.timeout(5000),
+      }),
+    ).rejects.toMatchObject({ kind: 'filtered', retryable: false, failover: false });
   });
 });
 

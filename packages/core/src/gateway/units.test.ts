@@ -31,6 +31,14 @@ describe('cost', () => {
     ).toBe(false);
   });
 
+  it('bills reference images at the image input price when the model has one', () => {
+    const usage = { ...ZERO_USAGE, inputTokens: 1_000_000, imageInputTokens: 800_000, outputTokens: 0 };
+    // GPT Image: $5 text in, $8 image in.
+    expect(computeCost(usage, { ...pricing, inPerMTok: 5, imageInPerMTok: 8 }).usd).toBeCloseTo(1 + 6.4, 8);
+    // Without an image input price, reference images are ordinary input.
+    expect(computeCost(usage, { ...pricing, inPerMTok: 5 }).usd).toBeCloseTo(5, 8);
+  });
+
   it('falls back to the input price when there is no cached price', () => {
     const cost = computeCost(
       { ...ZERO_USAGE, inputTokens: 1_000_000, cachedInputTokens: 1_000_000 },

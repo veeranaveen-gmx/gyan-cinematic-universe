@@ -26,6 +26,7 @@ import type {
   TranscribeResult,
   Usage,
 } from './types.js';
+import { ZERO_USAGE } from './types.js';
 
 /** Where the gateway reads each role's models and decrypted connections. Implementations cache briefly. */
 export interface GatewayConfigPort {
@@ -461,6 +462,28 @@ export class ModelGateway {
           profile: { ...profile, role: 'voice_actor' },
         },
       );
+    }
+    if (model.capabilities.includes('image') && model.provider === 'openai') {
+      // GPT Image models only draw (no text endpoint), and a test picture costs real money: the key listing this
+      // exact model proves the connection, the key and access to it, for free.
+      const listed = await this.discover(model.provider, model.connection, ctx.signal);
+      if (!listed.some((m) => m.modelId === model.modelId)) {
+        throw new GatewayError('not_found', `${model.modelId} is not available to this key`, {
+          provider: model.provider,
+          model: model.modelId,
+        });
+      }
+      return {
+        value: { listed: true },
+        provider: model.provider,
+        modelId: model.modelId,
+        servedModel: model.modelId,
+        usedBackup: false,
+        attempts: 1,
+        usage: ZERO_USAGE,
+        costUsd: 0,
+        promptVersion: 'settings-check',
+      };
     }
     if (model.capabilities.includes('image')) {
       // Drawing a test picture costs real money; image models also answer in words, so a few words prove the

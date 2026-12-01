@@ -17,7 +17,15 @@ import { apiRoutes } from '../api.js';
 import { buildApp } from '../app.js';
 import { ExportService } from '../export/service.js';
 import { PrismaGatewayStore } from '../gateway/store.js';
-import { QUEUES, type JobQueue, type ProjectJob, type QueueName } from '../jobs/queue.js';
+import {
+  JOB_RETRY_LIMIT,
+  QUEUES,
+  RATE_LIMIT_RETRY_LIMIT,
+  retryLimitFor,
+  type JobQueue,
+  type ProjectJob,
+  type QueueName,
+} from '../jobs/queue.js';
 import { createLogger } from '../logger.js';
 import { PlanService } from '../projects/plan-service.js';
 import { ProjectService } from '../projects/service.js';
@@ -466,5 +474,18 @@ describe.skipIf(!url)('Look: characters, locations and shot images (database)', 
     await work();
     v = await view();
     expect(v.library.find((i) => i.subject === ben.subject)!.current).toMatchObject({ status: 'ready', id: failed.id });
+  });
+
+  it('waits out a per-minute limit for longer than other errors before giving up', async () => {
+    const job: ProjectJob = { v: 1, tenantId: DEFAULT_TENANT_ID, projectId };
+    const limited = () => Promise.reject(new GatewayError('rate_limited', 'slow down'));
+    const broken = () => Promise.reject(new GatewayError('server_error', 'provider error'));
+    // Past the usual retry limit, a 429 is handed back to the queue for another wait...
+    await expect(look.runJob(QUEUES.lookImage, job, JOB_RETRY_LIMIT, limited)).rejects.toThrow('slow down');
+    // ...while any other error stops there, and the limit itself stops at its own cap.
+    await expect(look.runJob(QUEUES.lookImage, job, JOB_RETRY_LIMIT, broken)).resolves.toBeUndefined();
+    await expect(look.runJob(QUEUES.lookImage, job, RATE_LIMIT_RETRY_LIMIT, limited)).resolves.toBeUndefined();
+    expect(retryLimitFor(new GatewayError('rate_limited', 'x'))).toBe(RATE_LIMIT_RETRY_LIMIT);
+    expect(retryLimitFor(new Error('x'))).toBe(JOB_RETRY_LIMIT);
   });
 });

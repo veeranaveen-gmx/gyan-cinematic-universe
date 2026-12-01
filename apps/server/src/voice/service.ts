@@ -36,7 +36,7 @@ import {
 import { projectScope, type Actor } from '../actor.js';
 import { publish } from '../events/bus.js';
 import { joinLines } from '../export/pdf.js';
-import { JOB_RETRY_LIMIT, QUEUES, type JobQueue, type ProjectJob } from '../jobs/queue.js';
+import { JOB_RETRY_LIMIT, QUEUES, retryLimitFor, type JobQueue, type ProjectJob } from '../jobs/queue.js';
 import type { Logger } from '../logger.js';
 import { HttpProblem } from '../problems.js';
 import type { PlanService } from '../projects/plan-service.js';
@@ -851,7 +851,9 @@ export class VoiceService {
       await run();
     } catch (e) {
       const permanent = isGatewayError(e) && !e.retryable && !e.failover;
-      if (!permanent && retryCount < JOB_RETRY_LIMIT) throw e;
+      // "Voice creations per minute" at 0 is a setting on the Google project, not a queue: waiting cannot clear it.
+      const noCustomVoices = isGatewayError(e) && /voice_creations|Voice creations/i.test(e.message);
+      if (!permanent && retryCount < (noCustomVoices ? JOB_RETRY_LIMIT : retryLimitFor(e))) throw e;
       const message = isGatewayError(e)
         ? e.kind === 'rate_limited' || e.kind === 'quota'
           ? /voice_creations|Voice creations/i.test(e.message)
