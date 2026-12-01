@@ -5,9 +5,11 @@ import { useApp, useSaveStatus } from '../state/AppContext';
 import { useSession } from '../state/session';
 import { stepViews } from '../state/stages';
 import { Icon } from './Icon';
+import { useTrackProgressLoader } from './NextStep';
 
 export function Topbar({ crumbTitle, onMenu }: { crumbTitle: string; onMenu: () => void }) {
-  const { openProject } = useApp();
+  const { openProject, trackDone } = useApp();
+  useTrackProgressLoader();
   const { tracks } = useSession();
   const steps = openProject
     ? stepViews(
@@ -16,6 +18,7 @@ export function Topbar({ crumbTitle, onMenu }: { crumbTitle: string; onMenu: () 
           : null,
         openProject.screen,
         tracks,
+        openProject.id ? trackDone[openProject.id] : undefined,
       )
     : [];
   return (
@@ -36,7 +39,7 @@ export function Topbar({ crumbTitle, onMenu }: { crumbTitle: string; onMenu: () 
               <li key={s.id}>
                 <button
                   type="button"
-                  className={`step ${s.status}`}
+                  className={`step ${s.status}${s.complete && s.status === 'current' ? ' done' : ''}`}
                   aria-current={s.status === 'current' ? 'step' : undefined}
                   disabled={s.disabled}
                   title={s.reason ?? undefined}
@@ -44,7 +47,7 @@ export function Topbar({ crumbTitle, onMenu }: { crumbTitle: string; onMenu: () 
                     openProject.id && s.status !== 'current' && navigate(paths.project(openProject.id, s.id))
                   }
                 >
-                  <span className="num">{s.status === 'done' ? <Icon name="check" size={13} /> : s.index + 1}</span>
+                  <span className="num">{s.complete ? <Icon name="check" size={13} /> : s.index + 1}</span>
                   <span className="lbl">{s.label}</span>
                 </button>
               </li>

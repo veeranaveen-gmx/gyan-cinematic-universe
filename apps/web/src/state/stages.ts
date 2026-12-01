@@ -64,6 +64,8 @@ export interface StepView {
   label: string;
   index: number;
   status: StepStatus;
+  /** Finished, whether or not it is the screen being viewed (the current step still shows its tick). */
+  complete: boolean;
   disabled: boolean;
   /** Why a step can't be opened, for its tooltip. */
   reason: string | null;
@@ -77,6 +79,7 @@ export function stepViews(
   project: (Pick<ProjectSummary, 'stage'> & { approvedStoryVersion?: number | null }) | null,
   screen: StepId,
   tracks: { look: boolean; voice: boolean } = { look: true, voice: true },
+  trackDone: Partial<Record<'look' | 'voice', boolean>> = {},
 ): StepView[] {
   const reached = project ? reachedStep(project.stage, project.approvedStoryVersion ?? null) : 0;
   const completed = project?.stage === 'COMPLETED';
@@ -84,14 +87,26 @@ export function stepViews(
   const shown = STEPS.filter((s) => (s.id === 'look' ? tracks.look : s.id === 'voice' ? tracks.voice : true));
   return shown.map((s, index) => {
     const afterLock = AFTER_LOCK.has(s.id);
-    const done = project !== null && !afterLock && (index < reached || (completed && index === reached));
+    const done =
+      project !== null &&
+      (afterLock
+        ? isLocked(project.stage) && trackDone[s.id as 'look' | 'voice'] === true
+        : index < reached || (completed && index === reached));
     const status: StepStatus = s.id === screen ? 'current' : done ? 'done' : '';
     let reason: string | null = null;
     if (!AVAILABLE_STEPS.has(s.id)) reason = 'Not available yet';
     else if (!project && s.id !== 'input') reason = 'Start the project first';
     else if (afterLock && project && !isLocked(project.stage)) reason = 'Approve the shot plan first';
     else if (!afterLock && index > reached) reason = 'Finish the earlier steps first';
-    return { id: s.id, label: s.label, index, status, disabled: reason !== null && status !== 'current', reason };
+    return {
+      id: s.id,
+      label: s.label,
+      index,
+      status,
+      complete: done,
+      disabled: reason !== null && status !== 'current',
+      reason,
+    };
   });
 }
 

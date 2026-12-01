@@ -1,3 +1,4 @@
+import { nextTrack } from '../components/NextStep';
 import { PROJECT_STAGES } from '@gcu/shared';
 import { describe, expect, it } from 'vitest';
 import { homeStep, reachedStep, stageChip, stepViews } from './stages';
@@ -91,5 +92,31 @@ describe('stage to stepper mapping', () => {
     expect(stageChip('INTENT_CHAT', 'idea', null)).toEqual({ label: 'Answering questions', tone: 'accent' });
     expect(stageChip('COMPLETED', 'story', null)).toEqual({ label: 'Locked · exported', tone: 'ok' });
     expect(stageChip('INTAKE', 'story', 'ingesting')).toEqual({ label: 'Reading story', tone: 'info' });
+  });
+
+  it('ticks Look and Voice when they are finished, also while they are the screen being viewed', () => {
+    const project = { stage: 'COMPLETED' as const, approvedStoryVersion: 2 };
+    const byId = (screen: Parameters<typeof stepViews>[1], done: { look?: boolean; voice?: boolean }) =>
+      Object.fromEntries(
+        stepViews(project, screen, { look: true, voice: true }, done).map((s) => [s.id, [s.status, s.complete]]),
+      );
+    expect(byId('export', {})).toMatchObject({ export: ['current', true], look: ['', false], voice: ['', false] });
+    expect(byId('voice', { look: true, voice: true })).toMatchObject({
+      look: ['done', true],
+      voice: ['current', true],
+    });
+    // Not before the plan is locked, whatever was reported.
+    const early = stepViews({ stage: 'PLANNING' }, 'plan', { look: true, voice: true }, { look: true });
+    expect(early.find((s) => s.id === 'look')?.complete).toBe(false);
+  });
+});
+
+describe('next track', () => {
+  it('goes export → look → voice, skipping a track that is off', () => {
+    expect(nextTrack('export', { look: true, voice: true })).toBe('look');
+    expect(nextTrack('look', { look: true, voice: true })).toBe('voice');
+    expect(nextTrack('voice', { look: true, voice: true })).toBeNull();
+    expect(nextTrack('export', { look: false, voice: true })).toBe('voice');
+    expect(nextTrack('export', { look: false, voice: false })).toBeNull();
   });
 });

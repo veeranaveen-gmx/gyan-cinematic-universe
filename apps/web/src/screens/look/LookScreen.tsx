@@ -26,6 +26,10 @@ import { useResource } from '../../state/useResource';
 import { BackHome } from '../common';
 import { useProjectHeader } from '../ProjectRoutes';
 import { AnimaticButton } from '../animatic/AnimaticPlayer';
+import { NextStepCard, nextTrack } from '../../components/NextStep';
+import { DownloadButton, ImagePreviewProvider, usePreview } from '../../components/ImagePreview';
+import { useApp } from '../../state/AppContext';
+import { useSession } from '../../state/session';
 import '../../styles/look.css';
 
 type Tab = 'library' | 'boards' | 'finals' | 'export';
@@ -159,6 +163,7 @@ function LookReady({
   apply: (v: LookView) => void;
 }) {
   const actions = useLookActions(projectId, apply);
+  useTrackCompletion(projectId, 'look', view.phase === 'done');
   const defaultTab: Tab =
     view.phase === 'boards' ? 'boards' : view.phase === 'keyframes' || view.phase === 'done' ? 'finals' : 'library';
   const [tab, setTab] = useState<Tab>(defaultTab);
@@ -178,49 +183,53 @@ function LookReady({
   if (view.phase === 'not_started') return <StartCard projectId={projectId} view={view} actions={actions} />;
 
   return (
-    <section id="screen-look">
-      <div className="page-head look-head">
-        <div>
-          <h1>Characters, locations and shot images</h1>
-          <p>
-            Drawn from locked shot plan v{view.planVersion} of <b>{project.title}</b>. Approve each reference, then each
-            scene&rsquo;s storyboard, then each final image. To fix one, say what to change: only that image is redrawn.
-          </p>
+    <ImagePreviewProvider>
+      <section id="screen-look">
+        <div className="page-head look-head">
+          <div>
+            <h1>Characters, locations and shot images</h1>
+            <p>
+              Drawn from locked shot plan v{view.planVersion} of <b>{project.title}</b>. Approve each reference, then
+              each scene&rsquo;s storyboard, then each final image. To fix one, say what to change: only that image is
+              redrawn.
+            </p>
+          </div>
+          <div className="stack gap-8 look-head-side">
+            <CostCard view={view} />
+            <AnimaticButton projectId={projectId} />
+          </div>
         </div>
-        <div className="stack gap-8 look-head-side">
-          <CostCard view={view} />
-          <AnimaticButton projectId={projectId} />
+        {view.phase === 'done' && <NextStepCard projectId={projectId} from="look" done />}
+        <div className="tabs" role="tablist">
+          <TabButton
+            id="library"
+            tab={tab}
+            setTab={setTab}
+            label="Library"
+            count={`${libDone} of ${view.library.length}`}
+          />
+          <TabButton
+            id="boards"
+            tab={tab}
+            setTab={setTab}
+            label="Storyboards"
+            count={`${boardsDone} of ${view.boards.length}`}
+          />
+          <TabButton
+            id="finals"
+            tab={tab}
+            setTab={setTab}
+            label="Final images"
+            count={`${finalsDone} of ${view.keyframes.length}`}
+          />
+          <TabButton id="export" tab={tab} setTab={setTab} label="Export" />
         </div>
-      </div>
-      <div className="tabs" role="tablist">
-        <TabButton
-          id="library"
-          tab={tab}
-          setTab={setTab}
-          label="Library"
-          count={`${libDone} of ${view.library.length}`}
-        />
-        <TabButton
-          id="boards"
-          tab={tab}
-          setTab={setTab}
-          label="Storyboards"
-          count={`${boardsDone} of ${view.boards.length}`}
-        />
-        <TabButton
-          id="finals"
-          tab={tab}
-          setTab={setTab}
-          label="Final images"
-          count={`${finalsDone} of ${view.keyframes.length}`}
-        />
-        <TabButton id="export" tab={tab} setTab={setTab} label="Export" />
-      </div>
-      {tab === 'library' && <LibraryTab view={view} actions={actions} />}
-      {tab === 'boards' && <BoardsTab view={view} actions={actions} />}
-      {tab === 'finals' && <FinalsTab view={view} actions={actions} />}
-      {tab === 'export' && <ExportTab projectId={projectId} view={view} />}
-    </section>
+        {tab === 'library' && <LibraryTab view={view} actions={actions} />}
+        {tab === 'boards' && <BoardsTab view={view} actions={actions} />}
+        {tab === 'finals' && <FinalsTab view={view} actions={actions} />}
+        {tab === 'export' && <ExportTab projectId={projectId} view={view} />}
+      </section>
+    </ImagePreviewProvider>
   );
 }
 
@@ -315,10 +324,41 @@ function StartCard({ projectId, view, actions }: { projectId: string; view: Look
   );
 }
 
+/** A readable file name for a downloaded image: kind, subject and version, e.g. keyframe_S01_SH02_v3.png. */
+function fileName(img: LookImageView): string {
+  return `${img.kind}_${img.subject}_v${img.version}.png`.replace(/[^\w.-]+/g, '-');
+}
+
 function Img({ img, wide, alt }: { img: LookImageView | null; wide?: boolean; alt: string }) {
+  const preview = usePreview();
+  const url = img?.url ?? null;
   return (
-    <div className={`look-img${wide ? ' wide' : ''}`}>
-      {img?.url && <img src={img.url} alt={alt} loading="lazy" />}
+    <div
+      className={`look-img${wide ? ' wide' : ''}${url && preview ? ' can-preview' : ''}`}
+      data-preview-url={url ?? undefined}
+      data-preview-name={img && url ? fileName(img) : undefined}
+      data-preview-caption={url ? `${alt} · v${img!.version}` : undefined}
+      onClick={url && preview ? () => preview(url) : undefined}
+      onKeyDown={
+        url && preview
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                preview(url);
+              }
+            }
+          : undefined
+      }
+      role={url && preview ? 'button' : undefined}
+      tabIndex={url && preview ? 0 : undefined}
+      aria-label={url && preview ? `Preview ${alt}` : undefined}
+    >
+      {url && <img src={url} alt={alt} loading="lazy" />}
+      {url && img && (
+        <span className="img-actions">
+          <DownloadButton url={url} name={fileName(img)} />
+        </span>
+      )}
       {img && (
         <span className="look-ver">
           v{img.version}
@@ -895,4 +935,32 @@ function ExportTab({ projectId, view }: { projectId: string; view: LookView }) {
       </pre>
     </div>
   );
+}
+
+/**
+ * Ticks the step in the header, and when it finishes while the creator is here, says so and moves on to the next
+ * track after a short beat (never on opening a step that was already finished).
+ */
+export function useTrackCompletion(projectId: string, track: 'look' | 'voice', done: boolean): void {
+  const { reportTrack } = useApp();
+  const { tracks } = useSession();
+  const { toast } = useOverlays();
+  const was = useRef(done);
+  useEffect(() => reportTrack(projectId, track, done), [projectId, track, done, reportTrack]);
+  useEffect(() => {
+    if (done && !was.current) {
+      const next = nextTrack(track, tracks);
+      toast(
+        next
+          ? `${track === 'look' ? 'Look' : 'Voice'} is complete. On to ${next === 'voice' ? 'Voice' : 'Look'}…`
+          : 'All done. Press play on your animatic.',
+      );
+      if (next) {
+        const t = setTimeout(() => navigate(paths.project(projectId, next)), 2500);
+        was.current = done;
+        return () => clearTimeout(t);
+      }
+    }
+    was.current = done;
+  }, [done, projectId, track, tracks, toast]);
 }

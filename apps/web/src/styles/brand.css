@@ -243,3 +243,55 @@
     transition: none;
   }
 }
+
+/* ---------- Next step: the thread from the Shot Planner to Look, Voice and the animatic ---------- */
+.next-step {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-shine);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+}
+.next-step.is-done {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--ok) 12%, transparent), transparent 60%), var(--glass-bg);
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--glass-border));
+}
+.next-step-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--brand-grad);
+}
+.next-step.is-done .next-step-icon {
+  background: var(--ok);
+}
+.next-step-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.next-step-text span {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.next-step-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.next-step-actions .btn {
+  gap: 6px;
+}

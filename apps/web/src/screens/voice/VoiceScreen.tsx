@@ -23,6 +23,8 @@ import { useResource } from '../../state/useResource';
 import { BackHome } from '../common';
 import { useProjectHeader } from '../ProjectRoutes';
 import { AnimaticButton } from '../animatic/AnimaticPlayer';
+import { NextStepCard } from '../../components/NextStep';
+import { useTrackCompletion } from '../look/LookScreen';
 import '../../styles/look.css';
 import '../../styles/voice.css';
 
@@ -139,6 +141,7 @@ function VoiceReady(props: {
 }) {
   const { projectId, project, view } = props;
   const actions = useVoiceActions(projectId, props.apply);
+  useTrackCompletion(projectId, 'voice', view.phase === 'done');
   const defaultTab: Tab = view.phase === 'casting' ? 'cast' : view.phase === 'done' ? 'export' : 'lines';
   const [tab, setTab] = useState<Tab>(defaultTab);
   const lastPhase = useRef(view.phase);
@@ -168,6 +171,21 @@ function VoiceReady(props: {
           <AnimaticButton projectId={projectId} />
         </div>
       </div>
+      {view.phase === 'done' && (
+        <NextStepCard
+          projectId={projectId}
+          from="voice"
+          done
+          extra={
+            <>
+              <button type="button" className="btn" onClick={() => navigate(paths.project(projectId, 'export'))}>
+                Back to export
+              </button>
+              <AnimaticButton projectId={projectId} className="btn btn-primary" />
+            </>
+          }
+        />
+      )}
       <div className="tabs" role="tablist">
         <TabButton id="cast" tab={tab} setTab={setTab} label="Cast" count={`${castDone} of ${view.cast.length}`} />
         <TabButton id="lines" tab={tab} setTab={setTab} label="Lines" count={`${linesDone} of ${view.lines.length}`} />

@@ -23,7 +23,12 @@ interface AppState {
   /** The project open in the shell (for the header and the budget card's "This project" line). */
   openProject: OpenProject | null;
   setOpenProject: (p: OpenProject | null) => void;
+  /** Whether each bonus step is finished, per project: drives the header's ticks for Look and Voice. */
+  trackDone: Record<string, Partial<Record<TrackId, boolean>>>;
+  reportTrack: (projectId: string, track: TrackId, done: boolean) => void;
 }
+
+export type TrackId = 'look' | 'voice';
 
 /** What the header and sidebar show about the open project. Primitives only, so screens can set it from effects. */
 export interface OpenProject {
@@ -63,6 +68,14 @@ export function AppProvider({
   const me = useResource((signal) => meApi.get({ signal }), []);
   const budget = useResource(isAdmin ? (signal) => settingsApi.budget({ signal }) : null, [isAdmin]);
   const [openProject, setOpenProject] = useState<OpenProject | null>(null);
+  const [trackDone, setTrackDone] = useState<AppState['trackDone']>({});
+  const reportTrack = useCallback(
+    (projectId: string, track: TrackId, done: boolean) =>
+      setTrackDone((prev) =>
+        prev[projectId]?.[track] === done ? prev : { ...prev, [projectId]: { ...prev[projectId], [track]: done } },
+      ),
+    [],
+  );
 
   // Unsaved writes must never be lost silently: warn before closing the tab or leaving in-app.
   useEffect(() => {
@@ -91,7 +104,7 @@ export function AppProvider({
   );
 
   return (
-    <AppContext.Provider value={{ queue, me, budget, openProject, setOpenProject: setOpen }}>
+    <AppContext.Provider value={{ queue, me, budget, openProject, setOpenProject: setOpen, trackDone, reportTrack }}>
       {children}
     </AppContext.Provider>
   );

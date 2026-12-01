@@ -467,6 +467,12 @@ a {
   color: var(--accent-strong);
   background: var(--accent-soft);
 }
+/* The step being viewed that is also finished keeps its green tick. */
+.step.current.done .num {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
 
 /* ---------- Primitives ---------- */
 .btn {

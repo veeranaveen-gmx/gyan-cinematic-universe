@@ -14,6 +14,7 @@ import { BackHome, ProblemCallout } from '../common';
 import { usageFooter } from '../plan/planModel';
 import { useProjectHeader } from '../ProjectRoutes';
 import { PaperPreview } from './PaperPreview';
+import { NextStepCard } from '../../components/NextStep';
 
 /** Presigned links last 15 minutes; refetch a little early so a click never hands out an expired one. */
 const LINK_FRESH_MS = 10 * 60_000;
@@ -112,6 +113,7 @@ function ExportReady({
           </p>
         </div>
       </div>
+      <NextStepCard projectId={projectId} from="export" done={!!doc} />
       <div className="export-layout">
         <div>
           <PaperPreview plan={plan} />

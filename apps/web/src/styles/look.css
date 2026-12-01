@@ -5,6 +5,13 @@
   gap: 20px;
   align-items: start;
 }
+/* The heading sits at the top beside the cost card and the animatic button, not at the bottom of the row. */
+.page-head.look-head {
+  align-items: start;
+}
+.look-head-side .animatic-launch {
+  justify-content: center;
+}
 .look-cost {
   display: flex;
   flex-direction: column;
