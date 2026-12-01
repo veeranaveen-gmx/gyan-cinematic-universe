@@ -162,6 +162,11 @@ const ICONS = {
       <path d="M15.5 9.5a6 6 0 1 1-6 6" />
     </>
   ),
+  play: <path d="M7 4.5v15l12-7.5z" fill="currentColor" />,
+  pause: <path d="M8 5v14M16 5v14" strokeWidth="3" />,
+  prev: <path d="M6 5v14M19 5l-9 7 9 7z" />,
+  next: <path d="M18 5v14M5 5l9 7-9 7z" />,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
 } as const;
 
 export type IconName = keyof typeof ICONS;

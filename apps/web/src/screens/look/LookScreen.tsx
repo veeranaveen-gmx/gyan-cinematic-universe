@@ -25,6 +25,7 @@ import { isLocked } from '../../state/stages';
 import { useResource } from '../../state/useResource';
 import { BackHome } from '../common';
 import { useProjectHeader } from '../ProjectRoutes';
+import { AnimaticButton } from '../animatic/AnimaticPlayer';
 import '../../styles/look.css';
 
 type Tab = 'library' | 'boards' | 'finals' | 'export';
@@ -186,7 +187,10 @@ function LookReady({
             scene&rsquo;s storyboard, then each final image. To fix one, say what to change: only that image is redrawn.
           </p>
         </div>
-        <CostCard view={view} />
+        <div className="stack gap-8 look-head-side">
+          <CostCard view={view} />
+          <AnimaticButton projectId={projectId} />
+        </div>
       </div>
       <div className="tabs" role="tablist">
         <TabButton

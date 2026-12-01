@@ -22,6 +22,7 @@ import { isLocked } from '../../state/stages';
 import { useResource } from '../../state/useResource';
 import { BackHome } from '../common';
 import { useProjectHeader } from '../ProjectRoutes';
+import { AnimaticButton } from '../animatic/AnimaticPlayer';
 import '../../styles/look.css';
 import '../../styles/voice.css';
 
@@ -162,7 +163,10 @@ function VoiceReady(props: {
             is performed again.
           </p>
         </div>
-        <CostCard view={view} />
+        <div className="stack gap-8 look-head-side">
+          <CostCard view={view} />
+          <AnimaticButton projectId={projectId} />
+        </div>
       </div>
       <div className="tabs" role="tablist">
         <TabButton id="cast" tab={tab} setTab={setTab} label="Cast" count={`${castDone} of ${view.cast.length}`} />
